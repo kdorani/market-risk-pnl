@@ -70,7 +70,7 @@ class ZeroCurve:
 
     def discount_factor(self, t: np.ndarray) -> np.ndarray:
         t = np.atleast_1d(np.asarray(t, dtype=float))
-        return np.exp(-self.zero_rate(t) * t)
+        return np.exp(-self.zero_rate(t) * t) # continuous compounding
 
 
 @dataclass

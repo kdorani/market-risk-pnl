@@ -27,6 +27,7 @@ def build_market_state(staged: dict[str, DataFrame], business_date) -> tuple[Mar
             tenors=g["tenor_years"].to_numpy(float), zero_rates=g["zero_rate"].to_numpy(float),
             compounding=g["compounding"].iloc[0], interpolation=g["interpolation"].iloc[0],
         )
+    # holiday 
     hol = staged["holiday_calendars"].toPandas()
     calendars = {
         cid: HolidayCalendar.from_dates(cid, g["holiday_date"].tolist()) for cid, g in hol.groupby("calendar_id")

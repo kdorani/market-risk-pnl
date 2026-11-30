@@ -6,7 +6,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from ..frtb import SENSITIVITY_CONVENTIONS
-from .mapping import frtb_sens_key
+from .mapping_rf_sens import frtb_sens_key
 
 
 def canonical_sensitivities(spark: SparkSession, staged: dict[str, DataFrame]) -> DataFrame:
