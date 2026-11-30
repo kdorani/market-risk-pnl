@@ -37,7 +37,8 @@ class FixedRateBond(Instrument):
     business_day_convention: str
     calendar_id: str
     discount_curve_id: str
-    _flow_cache: dict = field(default_factory=dict, repr=False, compare=False)
+    #_flow_cache: dict = field(default_factory=dict, repr=False, compare=False)
+    _cash_flow_schedule_cache: dict = field(default_factory=dict, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         self.day_count = normalize_day_count(self.day_count)
@@ -46,9 +47,9 @@ class FixedRateBond(Instrument):
     def cashflows(self, market: MarketState) -> pd.DataFrame:
         """Future cash flows (pay date strictly after the valuation date) with PV detail."""
         key = market.valuation_date
-        if key not in self._flow_cache:
-            self._flow_cache[key] = self._build_cashflows(market)
-        flows = self._flow_cache[key].copy()
+        if key not in self._cash_flow_schedule_cache:
+            self._cash_flow_schedule_cache[key] = self._build_cashflows(market)
+        flows = self._cash_flow_schedule_cache[key].copy()
         curve = market.curve(self.discount_curve_id)
         t = flows["t_years"].to_numpy()
         flows["zero_rate"] = curve.zero_rate(t)
@@ -108,11 +109,22 @@ class FixedRateBond(Instrument):
         return 0.0
 
     # ------------------------------------------------------------------ pricing
+    '''
     def _times_amounts(self, market: MarketState) -> tuple[np.ndarray, np.ndarray]:
-        if market.valuation_date not in self._flow_cache:
-            self._flow_cache[market.valuation_date] = self._build_cashflows(market)
-        flows = self._flow_cache[market.valuation_date]
+        if market.valuation_date not in self._cash_flow_schedule_cache:
+            self._cash_flow_schedule_cache[market.valuation_date] = self._build_cashflows(market)
+        flows = self._cash_flow_schedule_cache[market.valuation_date]
         return flows["t_years"].to_numpy(), flows["amount"].to_numpy()
+    '''
+    def present_value(self, market: MarketState) -> float:
+        #t, cf = self._times_amounts(market)
+        if market.valuation_date not in self._cash_flow_schedule_cache:
+            self._cash_flow_schedule_cache[market.valuation_date] = self._build_cashflows(market)
+        flows = self._cash_flow_schedule_cache[market.valuation_date]
+        t = flows["t_years"].to_numpy()
+        cf = flows["amount"].to_numpy()
+        df = market.curve(self.discount_curve_id).discount_factor(t) # discount factor
+        return float((cf * df).sum())
 
     def pv_with_basis_shifts(
         self, market: MarketState, basis_tenors: np.ndarray, shifts_bp: np.ndarray
@@ -123,24 +135,34 @@ class FixedRateBond(Instrument):
         linearly interpolated from the basis (flat outside), so a shift on one basis tenor
         is a triangular "key-rate" bump. All scenarios are priced in one vectorised step.
         """
-        t, cf = self._times_amounts(market)
+        #t, cf = self._times_amounts(market)
+        if market.valuation_date not in self._cash_flow_schedule_cache:
+            self._cash_flow_schedule_cache[market.valuation_date] = self._build_cashflows(market)
+        flows = self._cash_flow_schedule_cache[market.valuation_date]
+        t = flows["t_years"].to_numpy()
+        cf = flows["amount"].to_numpy()
+
         curve = market.curve(self.discount_curve_id)
         r = curve.zero_rate(t)  # (n_flows,)
+        # shifts_bp shape is (n_scenarios, n_basis nodes)
         w = linear_interp_weights(basis_tenors, t)  # (n_basis, n_flows)
         shift = np.atleast_2d(shifts_bp) @ w * BP  # (n_scenarios, n_flows)
         return (cf * np.exp(-(r + shift) * t)).sum(axis=1)
 
-    def present_value(self, market: MarketState) -> float:
-        t, cf = self._times_amounts(market)
-        return float((cf * market.curve(self.discount_curve_id).discount_factor(t)).sum())
-
     def revalue(self, market: MarketState, shocks: ScenarioShocks) -> np.ndarray:
         curve = market.curve(self.discount_curve_id)
+        #it doesn't pass the shocks straight in. It first expands them onto all 11 curve pillars, putting 0 on the pillars the bond doesn't use
         node_shocks = market.node_shock_matrix(self.discount_curve_id, shocks)
         return self.pv_with_basis_shifts(market, curve.tenors, node_shocks)
 
     def risk_factor_ids(self, market: MarketState) -> list[str]:
-        t, _ = self._times_amounts(market)
+        #t, _ = self._times_amounts(market)
+        if market.valuation_date not in self._cash_flow_schedule_cache:
+            self._cash_flow_schedule_cache[market.valuation_date] = self._build_cashflows(market)
+        flows = self._cash_flow_schedule_cache[market.valuation_date]
+        t = flows["t_years"].to_numpy()
+        cf = flows["amount"].to_numpy()
+
         curve = market.curve(self.discount_curve_id)
         node_used = linear_interp_weights(curve.tenors, t).sum(axis=1) > 0
         rf_ids, weights = market.curve_node_rf[self.discount_curve_id]
@@ -151,7 +173,12 @@ class FixedRateBond(Instrument):
         dirty = self.present_value(market)
         accrued = self.accrued_interest(market.valuation_date)
         clean = dirty - accrued
-        t, cf = self._times_amounts(market)
+        #t, cf = self._times_amounts(market)
+        if market.valuation_date not in self._cash_flow_schedule_cache:
+            self._cash_flow_schedule_cache[market.valuation_date] = self._build_cashflows(market)
+        flows = self._cash_flow_schedule_cache[market.valuation_date]
+        t = flows["t_years"].to_numpy()
+        cf = flows["amount"].to_numpy()
         df = market.curve(self.discount_curve_id).discount_factor(t)
         macaulay = float((t * cf * df).sum() / dirty) if dirty else float("nan")
         return {

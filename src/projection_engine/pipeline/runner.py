@@ -27,14 +27,14 @@ from .aggregation import (
 from .context import RunContext
 from .explain import explain_position
 from .ingestion import ingest_sources
-from .mapping import map_sensitivity_risk_factors
+from .mapping_rf_sens import map_sensitivity_risk_factors
 from .market_data import (
     build_market_state,
     canonical_scenarios,
     collect_shocks,
     scenario_statistics,
 )
-from .projection import (
+from .spark_tasks import (
     CASHFLOW_SCHEMA,
     EXPOSURE_SCHEMA,
     REVAL_SCHEMA,
@@ -52,7 +52,7 @@ from .projection import (
     vertex_fn,
 )
 from .quality import DataQualityError, dq_gate, run_quality_checks
-from .sensitivities import canonical_sensitivities, reconcile_sensitivities
+from .sensitivities_normalization import canonical_sensitivities, reconcile_sensitivities
 
 
 class VectorValidationError(RuntimeError):

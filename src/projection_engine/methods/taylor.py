@@ -6,7 +6,7 @@ delta_k are first-order sensitivities on their own risk-factor basis (e.g. FRTB 
 gamma_k diagonal second-order sensitivities (e.g. front-office key-rate gamma), and x / y are
 the scenario shocks mapped onto those bases. Cross-gammas are ignored (a known limitation).
 
-The production path runs this as a Spark join + aggregate (see pipeline/projection.py);
+The production path runs this as a Spark join + aggregate (see pipeline/spark_tasks.py);
 this pure function is the reference implementation used in tests and explanations.
 """
 
