@@ -28,3 +28,5 @@ def taylor_pnl(
     else:
         gamma_part = 0.5 * (np.atleast_2d(gamma_shocks_bp) ** 2 @ np.asarray(gamma_per_bp2, dtype=float))
     return delta_part + gamma_part, delta_part, gamma_part
+
+# maybe we need to move from pyspark task/ runner to here??
