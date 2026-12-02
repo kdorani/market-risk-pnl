@@ -3,9 +3,9 @@ from datetime import date
 import numpy as np
 import pytest
 
-from projection_engine.curves import BP, ScenarioShocks, linear_interp_weights
-from projection_engine.frtb import GIRR_VERTEX_LABELS, GIRR_VERTEX_TENORS
-from projection_engine.methods import bumped_rf_sensitivities, frtb_vertex_deltas
+from pnl_engine.curves import BP, ScenarioShocks, linear_interp_weights
+from pnl_engine.frtb import GIRR_VERTEX_LABELS, GIRR_VERTEX_TENORS
+from pnl_engine.methods import bumped_rf_sensitivities, frtb_vertex_deltas
 
 from .conftest import RF_IDS, make_bond
 

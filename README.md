@@ -23,8 +23,8 @@ equity options.
 > (position, sensitivity, shock and reference data) are generic labels.
 
 A full sample run, with the output of every step, is in
-**[docs/sample_run_report.md](docs/sample_run_report.md)**. The formulas and the approximation
-errors are explained in **[docs/METHODOLOGY.md](docs/METHODOLOGY.md)**.
+**[docs/sample_run_report.md](data/sample_run_report.md)**. The formulas and the approximation
+errors are explained in **[docs/METHODOLOGY.md](data/METHODOLOGY.md)**.
 
 ---
 
@@ -77,7 +77,7 @@ so use Java 17 with PySpark 3.5.
 ```bash
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-python -m projection_engine                            # or: projection-engine --config config/run_config.yaml
+python -m pnl_engine                            # or: projection-engine --config config/run_config.yaml
 pytest                                                 # 31 tests; Spark ones skip if Java is missing
 ```
 
@@ -181,7 +181,7 @@ docs/                             methodology and a full sample run report
 # download the yearly "Daily Treasury Par Yield Curve Rates" CSVs from home.treasury.gov, then
 python scripts/convert_treasury_csv.py --csv 2025.csv 2026.csv 2022.csv 2023.csv \
     --business-date 2026-11-24 --svar-start 2022-03-01 --svar-end 2023-02-28
-python -m projection_engine
+python -m pnl_engine
 ```
 
 ## Adding the next products

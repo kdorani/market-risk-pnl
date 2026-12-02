@@ -1,7 +1,7 @@
 """Command-line entry point.
 
-    python -m projection_engine                       # default config/run_config.yaml
-    python -m projection_engine --config my.yaml --quiet
+    python -m pnl_engine                       # default config/run_config.yaml
+    python -m pnl_engine --config my.yaml --quiet
     projection-engine --config config/run_config.yaml # after `pip install -e .`
 """
 

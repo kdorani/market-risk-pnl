@@ -5,10 +5,10 @@ from datetime import date
 import numpy as np
 import pytest
 
-from projection_engine.conventions import HolidayCalendar
-from projection_engine.curves import MarketState, ZeroCurve
-from projection_engine.frtb import tenor_label_to_years
-from projection_engine.products import FixedRateBond
+from pnl_engine.conventions import HolidayCalendar
+from pnl_engine.curves import MarketState, ZeroCurve
+from pnl_engine.frtb import tenor_label_to_years
+from pnl_engine.products import FixedRateBond
 
 TENORS = ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y"]
 ZEROS = [0.0395, 0.0392, 0.0385, 0.0372, 0.0358, 0.0355, 0.0362, 0.0376, 0.0395, 0.0440, 0.0448]

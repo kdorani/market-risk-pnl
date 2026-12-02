@@ -146,6 +146,7 @@ class FixedRateBond(Instrument):
         r = curve.zero_rate(t)  # (n_flows,)
         # shifts_bp shape is (n_scenarios, n_basis nodes)
         w = linear_interp_weights(basis_tenors, t)  # (n_basis, n_flows) # basis_tenors is curve.tenors
+        #w maps curve.tenors (what is shifted) to cashflow time t.
         shift = np.atleast_2d(shifts_bp) @ w * BP  # (n_scenarios, n_flows)
         return (cf * np.exp(-(r + shift) * t)).sum(axis=1)
 

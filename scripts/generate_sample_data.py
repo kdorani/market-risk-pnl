@@ -21,15 +21,15 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from projection_engine.conventions import HolidayCalendar  # noqa: E402
-from projection_engine.curves import MarketState, ZeroCurve  # noqa: E402
-from projection_engine.frtb import (  # noqa: E402
+from pnl_engine.conventions import HolidayCalendar  # noqa: E402
+from pnl_engine.curves import MarketState, ZeroCurve  # noqa: E402
+from pnl_engine.frtb import (  # noqa: E402
     GIRR_VERTEX_LABELS,
     GIRR_VERTEX_TENORS,
     tenor_label_to_years,
 )
-from projection_engine.methods import bumped_rf_sensitivities, frtb_vertex_deltas  # noqa: E402
-from projection_engine.products import build_instrument  # noqa: E402
+from pnl_engine.methods import bumped_rf_sensitivities, frtb_vertex_deltas  # noqa: E402
+from pnl_engine.products import build_instrument  # noqa: E402
 
 BUSINESS_DATE = date(2026, 11, 24)
 SEED = 20261124
