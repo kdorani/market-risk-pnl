@@ -1,9 +1,9 @@
 import numpy as np
 import pytest
 
-from projection_engine.curves import ScenarioShocks, linear_interp_weights
-from projection_engine.frtb import GIRR_VERTEX_TENORS, GIRR_VERTICES
-from projection_engine.methods import (
+from pnl_engine.curves import ScenarioShocks, linear_interp_weights
+from pnl_engine.frtb import GIRR_VERTEX_TENORS, GIRR_VERTICES
+from pnl_engine.methods import (
     apply_ladders,
     build_ladders,
     build_parallel_grid,
@@ -91,8 +91,8 @@ def test_beyond_grid_stress_is_flagged(bond, market):
 def test_vertex_basis_mapping_error_for_kinked_shock(long_bond, market):
     """Taylor on FRTB vertices (no 7Y vertex) is exact for shocks linear between 5Y and 10Y but
     not for a shock that kinks at the 7Y curve pillar: a real sensitivity-mapping effect."""
-    from projection_engine.frtb import GIRR_VERTEX_LABELS
-    from projection_engine.methods import frtb_vertex_deltas
+    from pnl_engine.frtb import GIRR_VERTEX_LABELS
+    from pnl_engine.methods import frtb_vertex_deltas
 
     v = frtb_vertex_deltas(long_bond, market, "USD_TSY", GIRR_VERTEX_LABELS, GIRR_VERTEX_TENORS)
     rf_tenors = np.array([0.0833333, 0.25, 0.5, 1, 2, 3, 5, 7, 10, 20, 30])

@@ -13,9 +13,9 @@ import pandas as pd
 import pytest
 import yaml
 
-from projection_engine.config import DEFAULT_CONFIG, PROJECT_ROOT
-from projection_engine.pipeline.quality import DataQualityError
-from projection_engine.pipeline.runner import run_engine
+from pnl_engine.config import DEFAULT_CONFIG, PROJECT_ROOT
+from pnl_engine.pipeline.quality import DataQualityError
+from pnl_engine.pipeline.runner import run_engine
 
 pytestmark = [
     pytest.mark.spark,

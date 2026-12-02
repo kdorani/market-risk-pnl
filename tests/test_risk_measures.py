@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from projection_engine.frtb import SENSITIVITY_CONVENTIONS, tenor_label_to_years
-from projection_engine.risk_measures import (
+from pnl_engine.frtb import SENSITIVITY_CONVENTIONS, tenor_label_to_years
+from pnl_engine.risk_measures import (
     expected_shortfall,
     ks_statistic,
     plat_style_zone,

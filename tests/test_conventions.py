@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from projection_engine.conventions import (
+from pnl_engine.conventions import (
     HolidayCalendar,
     add_months,
     generate_periods,
