@@ -1,7 +1,7 @@
 # Market Risk Projection Engine (PySpark)
 
 An end-to-end, bank-style **PnL projection engine**: it ingests positions, sensitivities, scenario
-shocks and market data from four upstream sources, maps everything onto a common set of risk
+shocks and market data from upstream sources, maps everything onto a common set of risk
 factors, and produces **PnL vectors** (one PnL per position per scenario) with four methods:
 
 1. **Full revaluation**: reprice every cash flow on every shocked curve (the benchmark)
