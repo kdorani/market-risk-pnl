@@ -106,6 +106,36 @@ def run_quality_checks(ctx: RunContext, t: dict[str, DataFrame]) -> pd.DataFrame
                    [("calendar_id", "calendar_id")], ["instrument_id", "calendar_id"]))
     add(_anti_join("frn_terms", "index_has_fixings", "ERROR", frn_terms, fix,
                    [("index_id", "index_id")], ["instrument_id", "index_id"]))
+    # ---- interest rate swaps
+    swap_terms = t["swap_terms"]
+    swaps = pos.filter(F.col("product_type") == "INTEREST_RATE_SWAP")
+    add(_anti_join("positions", "swap_has_terms", "ERROR", swaps, swap_terms,
+                   [("instrument_id", "instrument_id")], ["position_id", "instrument_id"]))
+    pos_swap = swaps.alias("p").join(swap_terms.alias("s"), "instrument_id")
+    add(_bad_rows("positions", "swap_currency_matches_terms", "ERROR", pos_swap,
+                  F.col("p.currency") != F.col("s.currency"), ["position_id"]))
+    add(_bad_rows("swap_terms", "maturity_after_effective", "ERROR", swap_terms,
+                  F.col("maturity_date") <= F.col("effective_date"), ["instrument_id"]))
+    add(_bad_rows("swap_terms", "not_matured", "ERROR", swap_terms,
+                  F.col("maturity_date") <= F.lit(ctx.cfg.business_date), ["instrument_id", "maturity_date"]))
+    for col in ("fixed_frequency", "float_reset_frequency"):
+        add(_bad_rows("swap_terms", f"{col}_valid", "ERROR", swap_terms,
+                      ~_in_list(col, [1, 2, 4, 12]), ["instrument_id", col]))
+    add(_bad_rows("swap_terms", "fixed_rate_in_range", "WARN", swap_terms,
+                  (F.col("fixed_rate") < -0.01) | (F.col("fixed_rate") > 0.25), ["instrument_id", "fixed_rate"]))
+    add(_bad_rows("swap_terms", "spread_in_range", "WARN", swap_terms,
+                  F.abs("float_spread_bp") > 1000, ["instrument_id", "float_spread_bp"]))
+    for col in ("fixed_day_count", "float_day_count"):
+        add(_bad_rows("swap_terms", f"{col}_supported", "ERROR", swap_terms,
+                      ~_in_list(col, ["ACT/360", "ACT/365F", "30/360"]), ["instrument_id", col]))
+    for col in ("projection_curve_id", "discount_curve_id"):
+        add(_anti_join("swap_terms", f"{col.replace('_id', '')}_exists", "ERROR", swap_terms, t["yield_curves"],
+                       [(col, "curve_id")], ["instrument_id", col]))
+    add(_anti_join("swap_terms", "calendar_exists", "ERROR", swap_terms, t["holiday_calendars"],
+                   [("calendar_id", "calendar_id")], ["instrument_id", "calendar_id"]))
+    add(_anti_join("swap_terms", "index_has_fixings", "ERROR", swap_terms, fix,
+                   [("float_index_id", "index_id")], ["instrument_id", "float_index_id"]))
+
     add(_bad_rows("rate_fixings", "rate_in_range", "ERROR", fix,
                   (F.col("rate") < -0.05) | (F.col("rate") > 0.25), ["index_id", "fixing_date", "rate"]))
 

@@ -8,9 +8,10 @@ All files are **synthetic**, generated deterministically by `data/generate_sampl
 
 | File | Rows | Key | Content |
 |---|---|---|---|
-| `positions.csv` | 5 | business_date, position_id | One row per trade: book, desk, product type, instrument, currency, **signed notional** (+ long / − short) |
+| `positions.csv` | 8 | business_date, position_id | One row per trade: book, desk, product type, instrument, currency, **signed notional** (bonds: + long / − short; swaps: + receive fixed / − pay fixed) |
 | `bond_terms.csv` | 3 | business_date, instrument_id | Static fixed-rate bond terms: issue and maturity dates, coupon, frequency, day count, business-day convention, calendar, discount curve |
 | `frn_terms.csv` | 2 | business_date, instrument_id | Static FRN terms: issue and maturity dates, index, spread (bp), reset frequency, fixing lag (business days), day count, business-day convention, calendar, **projection curve** and **discount curve** |
+| `swap_terms.csv` | 3 | business_date, instrument_id | Swap terms (one row per swap trade): effective and maturity dates, fixed rate, fixed frequency and day count, floating index, spread, reset frequency, fixing lag, floating day count, business-day convention, calendar, projection and discount curve |
 
 Fixed-rate bonds:
 
@@ -31,12 +32,25 @@ ACT/360, MODIFIED_FOLLOWING, USNY):
 POS-0004 is a classic floater with little rate risk. POS-0005 is projected on SOFR but
 discounted on Treasury, so it carries SOFR/Treasury basis risk.
 
+Interest rate swaps (fixed leg semi-annual 30/360; floating leg `USD_SOFR_3M` quarterly ACT/360,
+fixed 2 business days in advance, no spread; MODIFIED_FOLLOWING, USNY; projected and discounted on
+USD_SOFR; no notional exchange):
+
+| position | instrument | notional | direction | fixed rate | effective → maturity | book |
+|---|---|---|---|---|---|---|
+| POS-0006 | DEMO-IRS-REC-3.60-2030 | +25,000,000 | receive fixed | 3.60% | 2025-12-15 → 2030-12-15 | SWAPS_BOOK_D |
+| POS-0007 | DEMO-IRS-PAY-3.85-2036 | −15,000,000 | pay fixed | 3.85% | 2026-08-20 → 2036-08-20 | SWAPS_BOOK_D |
+| POS-0008 | DEMO-IRS-FWD-REC-3.40-2029 | +40,000,000 | receive fixed | 3.40% | 2027-06-15 → 2029-06-15 | SWAPS_BOOK_D |
+
+POS-0006 is seasoned (its current floating coupon was fixed on 2026-09-11), POS-0007's current
+coupon was fixed on 2026-11-18, and POS-0008 is forward-starting: no fixing and no accrued yet.
+
 ## Sensitivities data (`data/source/sensitivities_data/`)
 
 | File | Rows | Key | Content |
 |---|---|---|---|
-| `frtb_sensitivities.csv` | 30 | business_date, position_id, risk_class, risk_type, bucket, risk_factor, vertex | FRTB SA **GIRR delta** per curve (`risk_factor` = `USD_TSY` or `USD_SOFR`) and FRTB vertex (MAR21.8 vertices; MAR21.19 definition: forward 1bp bump of that curve only ÷ 0.0001, so **USD per unit of rate**). Only non-zero vertices are sent. POS-0005 has one set per curve |
-| `fo_sensitivities.csv` | 70 | business_date, position_id, risk_factor_name, sensitivity_type | Front-office **DV01** (USD/bp, positive = loss) and **GAMMA** (USD/bp²) per curve bucket, under FO risk-factor names such as `USD.TSY.ZERO.5Y` and `USD.SOFR.ZERO.2Y`. **POS-0002 / 1Y DV01 is deliberately 3% stale** so the reconciliation has a break to find |
+| `frtb_sensitivities.csv` | 47 | business_date, position_id, risk_class, risk_type, bucket, risk_factor, vertex | FRTB SA **GIRR delta** per curve (`risk_factor` = `USD_TSY` or `USD_SOFR`) and FRTB vertex (MAR21.8 vertices; MAR21.19 definition: forward 1bp bump of that curve only ÷ 0.0001, so **USD per unit of rate**). Only non-zero vertices are sent. POS-0005 has one set per curve; the swaps only have SOFR rows |
+| `fo_sensitivities.csv` | 110 | business_date, position_id, risk_factor_name, sensitivity_type | Front-office **DV01** (USD/bp, positive = loss) and **GAMMA** (USD/bp²) per curve bucket, under FO risk-factor names such as `USD.TSY.ZERO.5Y` and `USD.SOFR.ZERO.2Y`. **POS-0002 / 1Y DV01 is deliberately 3% stale** so the reconciliation has a break to find |
 
 ## Shocks data (`data/source/shocks_data/`)
 
@@ -69,7 +83,7 @@ The scenario sets:
 |---|---|---|---|
 | `yield_curves.csv` | 22 | business_date, curve_id, tenor_label | `USD_TSY` and `USD_SOFR` continuously compounded zero curves, linear on zero rates |
 | `holiday_calendars.csv` | 198 | calendar_id, holiday_date | `USNY`: US federal holidays 2020–2037, weekend-observed |
-| `rate_fixings.csv` | 122 | index_id, fixing_date | Published `USD_SOFR_3M` fixings, every USNY business day from 2026-06-01 to 2026-11-24. The FRNs' current coupons use the 2026-09-11 (POS-0004) and 2026-10-16 (POS-0005) fixings |
+| `rate_fixings.csv` | 122 | index_id, fixing_date | Published `USD_SOFR_3M` fixings, every USNY business day from 2026-06-01 to 2026-11-24. The FRNs' current coupons use the 2026-09-11 (POS-0004) and 2026-10-16 (POS-0005) fixings; the swaps use 2026-09-11 (POS-0006) and 2026-11-18 (POS-0007) |
 | `rf_name_mapping.csv` | 22 | source_system, source_risk_factor | Governed mapping from FO risk-factor names to engine `rf_id` |
 
 ## Lineage columns added at ingestion

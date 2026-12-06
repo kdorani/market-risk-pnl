@@ -49,6 +49,25 @@ Two consequences for risk:
   discount factors fall with Treasury. The two curve deltas are large and opposite (−1,354 vs
   +1,482/bp on −8M), so the position is mainly a SOFR/Treasury **basis** position.
 
+**Interest rate swap.** Fixed leg against a floating leg on term SOFR 3M, no notional exchange.
+The signed notional N gives the direction (+ receive fixed, − pay fixed). Both schedules are
+generated backward from maturity; accrual and pay dates are adjusted MODIFIED_FOLLOWING.
+
+```
+fixed leg:     + N · K · τ_i                          (30/360, semi-annual)
+floating leg:  − N · (rate_j + spread) · τ_j          (ACT/360, quarterly; rate_j = fixing or forward as for the FRN)
+V        = Σ_i N K τ_i DF_D(t_i)  −  Σ_j N (rate_j + s) τ_j DF_D(t_j)
+annuity  = Σ_i τ_i DF_D(t_i)
+par rate = −PV(floating leg) / (N · annuity)          so  V = N · (K − par) · annuity
+accrued  = N K τ(fixed start, today) − N (fixing + s) τ(float start, today)
+```
+
+With one curve and no spread the floating coupons telescope:
+`PV(floating leg) = −N · [(1 + c₀τ₀) · DF(next reset) − DF(maturity)]`. A seasoned receiver swap
+therefore has risk at the next reset (1M pillar here, positive delta) and at maturity (3Y/5Y),
+and exactly zero delta at pillars that only the forwards touch (3M for POS-0006). Economically a
+receiver swap is a long fixed-rate bond financed by a short FRN.
+
 Shocks are applied per curve: each curve's pillars have their own scenario risk factors
 (`IR.USD.TSY.ZERO.*`, `IR.USD.SOFR.ZERO.*`), so a scenario moves `P` and `D` independently.
 
@@ -99,6 +118,9 @@ It runs as a Spark join and aggregation. Known error sources:
   between 5Y and 10Y is mis-measured. This causes the +2.4% VaR difference on the 2036 bond.
   The same effect at the short end hits the single-curve FRN: its main exposure is the current
   coupon paid in about 3 weeks (1M pillar), while the first FRTB vertex is 3M (+4.5% VaR).
+* **Mapping errors grow in hedged books:** the 10Y payer swap (POS-0007) has +1,670 per bp at
+  7Y, reported on the 5Y and 10Y vertices. Inside the swap book, whose exposures largely cancel,
+  that one term explains almost all of Taylor's −4.1% VaR gap (correlation 0.99 with the error).
 * **Cross-curve gamma:** for the two-curve FRN, `∂²V/∂z_P∂z_D ≠ 0` (a higher forward is
   discounted at a lower DF). On +200bp on both curves Taylor gives +18.2k against +25.5k.
   `tests/test_methods.py::test_vertex_basis_mapping_error_for_kinked_shock` shows it in isolation.

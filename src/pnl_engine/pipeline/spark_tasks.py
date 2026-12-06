@@ -37,10 +37,10 @@ VALUATION_SCHEMA = (
     "position_id string, product_type string, status string, message string, base_pv double, "
     "dirty_pv double, accrued_interest double, clean_pv double, clean_price_per_100 double, "
     "dirty_price_per_100 double, macaulay_duration_years double, current_coupon_rate double, "
-    "n_future_cashflows int, final_maturity_years double"
+    "n_future_cashflows int, final_maturity_years double, fixed_rate double, par_rate double"
 )
 CASHFLOW_SCHEMA = (
-    "position_id string, period_start date, period_end date, pay_date date, fixing_date date, "
+    "position_id string, leg string, period_start date, period_end date, pay_date date, fixing_date date, "
     "rate_type string, coupon_rate double, accrual_factor double, coupon double, principal double, "
     "amount double, t_years double, zero_rate double, discount_factor double, pv double"
 )
@@ -57,7 +57,8 @@ VECTOR_SCHEMA = (
 
 
 # product type -> staged terms table holding its static data
-TERMS_TABLES = {"FIXED_RATE_BOND": "bond_terms", "FLOATING_RATE_BOND": "frn_terms"}
+TERMS_TABLES = {"FIXED_RATE_BOND": "bond_terms", "FLOATING_RATE_BOND": "frn_terms",
+                "INTEREST_RATE_SWAP": "swap_terms"}
 
 
 def instrument_frame(staged: dict[str, DataFrame]) -> DataFrame:
@@ -123,6 +124,8 @@ def cashflow_fn(market: MarketState):
             for row, inst, err in _instruments(pdf):
                 if err is None and hasattr(inst, "cashflows"):
                     cf = inst.cashflows(market)
+                    if "leg" not in cf.columns:  # a bond is a single leg: fixed or floating coupons
+                        cf.insert(0, "leg", "FLOAT" if "index_id" in getattr(inst, "__dataclass_fields__", {}) else "FIXED")
                     cf.insert(0, "position_id", row["position_id"])
                     frames.append(cf)
             yield pd.concat(frames).reindex(columns=cols) if frames else pd.DataFrame(columns=cols)

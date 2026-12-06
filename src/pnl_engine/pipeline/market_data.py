@@ -49,6 +49,7 @@ def build_market_state(staged: dict[str, DataFrame], business_date) -> tuple[Mar
     fixings: dict = {}
     if "rate_fixings" in staged:  # optional, so callers without FRNs need not provide it
         fx = staged["rate_fixings"].toPandas()
+        fx["fixing_date"] = pd.to_datetime(fx["fixing_date"]).dt.date  # works for Spark dates and CSV strings
         for idx, g in fx.groupby("index_id"):
             fixings[idx] = dict(zip(g["fixing_date"], g["rate"].astype(float), strict=True))
     market = MarketState(business_date, curves, calendars, node_rf, fixings)

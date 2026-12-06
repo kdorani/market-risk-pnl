@@ -151,6 +151,10 @@ POSITIONS = [
     ("POS-0003", "TRD-BOND-0003", "RATES_BOOK_A", "USD_RATES", "FIXED_RATE_BOND", "DEMO-BOND-4.25-2036", 5_000_000, "2026-09-01"),
     ("POS-0004", "TRD-FRN-0004", "FRN_BOOK_C", "USD_RATES", "FLOATING_RATE_BOND", "DEMO-FRN-SOFR+45-2030", 15_000_000, "2025-09-15"),
     ("POS-0005", "TRD-FRN-0005", "FRN_BOOK_C", "USD_RATES", "FLOATING_RATE_BOND", "DEMO-FRN-SOFR+20-2028", -8_000_000, "2026-04-07"),
+    # swaps: signed notional, + = receive fixed, - = pay fixed
+    ("POS-0006", "TRD-IRS-0006", "SWAPS_BOOK_D", "USD_RATES", "INTEREST_RATE_SWAP", "DEMO-IRS-REC-3.60-2030", 25_000_000, "2025-12-11"),
+    ("POS-0007", "TRD-IRS-0007", "SWAPS_BOOK_D", "USD_RATES", "INTEREST_RATE_SWAP", "DEMO-IRS-PAY-3.85-2036", -15_000_000, "2026-08-18"),
+    ("POS-0008", "TRD-IRS-0008", "SWAPS_BOOK_D", "USD_RATES", "INTEREST_RATE_SWAP", "DEMO-IRS-FWD-REC-3.40-2029", 40_000_000, "2026-11-02"),
 ]
 BOND_TERMS = [
     # instrument, isin, issuer, issue, maturity, coupon, freq
@@ -164,6 +168,15 @@ FRN_TERMS = [
     ("DEMO-FRN-SOFR+45-2030", "DEMO00000004", "DEMO_AGENCY", "2025-09-15", "2030-09-15", 45.0, SOFR_CURVE_ID, SOFR_CURVE_ID),
     # POS-0005: projected on SOFR, discounted on the issuer (Treasury) curve -> SOFR/TSY basis risk
     ("DEMO-FRN-SOFR+20-2028", "DEMO00000005", "DEMO_SOVEREIGN", "2025-10-20", "2028-10-20", 20.0, SOFR_CURVE_ID, CURVE_ID),
+]
+SWAP_TERMS = [
+    # instrument, effective, maturity (unadjusted), fixed rate
+    # POS-0006: seasoned 5Y swap, receive 3.60% fixed vs SOFR 3M; current float period fixed 2026-09-11
+    ("DEMO-IRS-REC-3.60-2030", "2025-12-15", "2030-12-15", 0.0360),
+    # POS-0007: 10Y swap, pay 3.85% fixed; current float period fixed 2026-11-18
+    ("DEMO-IRS-PAY-3.85-2036", "2026-08-20", "2036-08-20", 0.0385),
+    # POS-0008: forward-starting 2Y swap (starts 2027-06-15), receive 3.40%: no fixing yet, no accrued
+    ("DEMO-IRS-FWD-REC-3.40-2029", "2027-06-15", "2029-06-15", 0.0340),
 ]
 
 
@@ -295,6 +308,15 @@ def main() -> None:
         for i, isin, iss, idt, mat, spread, proj, disc in FRN_TERMS
     ])
     frn_df.to_csv(SRC / "position_data" / "frn_terms.csv", index=False)
+    swap_df = pd.DataFrame([
+        {"business_date": bd, "instrument_id": i, "currency": "USD", "effective_date": eff,
+         "maturity_date": mat, "fixed_rate": k, "fixed_frequency": 2, "fixed_day_count": "30/360",
+         "float_index_id": INDEX_ID, "float_spread_bp": 0.0, "float_reset_frequency": 4,
+         "fixing_lag_days": 2, "float_day_count": "ACT/360", "business_day_convention": "MODIFIED_FOLLOWING",
+         "calendar_id": CALENDAR_ID, "projection_curve_id": SOFR_CURVE_ID, "discount_curve_id": SOFR_CURVE_ID}
+        for i, eff, mat, k in SWAP_TERMS
+    ])
+    swap_df.to_csv(SRC / "position_data" / "swap_terms.csv", index=False)
 
     # ---------------- Sensitivities computed with each source system's convention
     tenors_y = np.array([tenor_label_to_years(t) for t in TENORS])
@@ -308,12 +330,14 @@ def main() -> None:
     rows = pd.concat([
         pos_df[pos_df.product_type == "FIXED_RATE_BOND"].merge(terms_df.drop(columns=drop), on="instrument_id"),
         pos_df[pos_df.product_type == "FLOATING_RATE_BOND"].merge(frn_df.drop(columns=drop), on="instrument_id"),
+        pos_df[pos_df.product_type == "INTEREST_RATE_SWAP"].merge(swap_df.drop(columns=drop), on="instrument_id"),
     ], ignore_index=True)
 
     fo_rows, frtb_rows = [], []
     for row in rows.to_dict("records"):
         inst = build_instrument(row)
-        model = "FO_BOND_DCF_V3" if row["product_type"] == "FIXED_RATE_BOND" else "FO_FRN_DUALCURVE_V2"
+        model = {"FIXED_RATE_BOND": "FO_BOND_DCF_V3", "FLOATING_RATE_BOND": "FO_FRN_DUALCURVE_V2",
+                 "INTEREST_RATE_SWAP": "FO_IRS_OIS_V1"}[row["product_type"]]
         sens = bumped_rf_sensitivities(inst, market, inst.risk_factor_ids(market))
         for s in sens.itertuples():
             fo_name = s.rf_id.split(".", 1)[1]  # IR.USD.TSY.ZERO.1Y -> USD.TSY.ZERO.1Y

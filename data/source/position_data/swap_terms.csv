@@ -1,0 +1,4 @@
+business_date,instrument_id,currency,effective_date,maturity_date,fixed_rate,fixed_frequency,fixed_day_count,float_index_id,float_spread_bp,float_reset_frequency,fixing_lag_days,float_day_count,business_day_convention,calendar_id,projection_curve_id,discount_curve_id
+2026-11-24,DEMO-IRS-REC-3.60-2030,USD,2025-12-15,2030-12-15,0.036,2,30/360,USD_SOFR_3M,0.0,4,2,ACT/360,MODIFIED_FOLLOWING,USNY,USD_SOFR,USD_SOFR
+2026-11-24,DEMO-IRS-PAY-3.85-2036,USD,2026-08-20,2036-08-20,0.0385,2,30/360,USD_SOFR_3M,0.0,4,2,ACT/360,MODIFIED_FOLLOWING,USNY,USD_SOFR,USD_SOFR
+2026-11-24,DEMO-IRS-FWD-REC-3.40-2029,USD,2027-06-15,2029-06-15,0.034,2,30/360,USD_SOFR_3M,0.0,4,2,ACT/360,MODIFIED_FOLLOWING,USNY,USD_SOFR,USD_SOFR

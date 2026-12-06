@@ -10,6 +10,7 @@ import pandas as pd
 from .base import Instrument, PricerNotImplemented
 from .fixed_rate_bond import FixedRateBond
 from .floating_rate_bond import FloatingRateBond
+from .interest_rate_swap import InterestRateSwap
 
 
 def _as_date(value) -> date:
@@ -60,14 +61,38 @@ def _build_floating_rate_bond(row: Mapping) -> FloatingRateBond:
     )
 
 
+def _build_interest_rate_swap(row: Mapping) -> InterestRateSwap:
+    return InterestRateSwap(
+        position_id=row["position_id"],
+        trade_id=row["trade_id"],
+        instrument_id=row["instrument_id"],
+        currency=row["currency"],
+        notional=float(row["notional"]),
+        effective_date=_as_date(row["effective_date"]),
+        maturity_date=_as_date(row["maturity_date"]),
+        fixed_rate=float(row["fixed_rate"]),
+        fixed_frequency=int(row["fixed_frequency"]),
+        fixed_day_count=row["fixed_day_count"],
+        float_index_id=row["float_index_id"],
+        float_spread_bp=float(row["float_spread_bp"]),
+        float_reset_frequency=int(row["float_reset_frequency"]),
+        fixing_lag_days=int(row["fixing_lag_days"]),
+        float_day_count=row["float_day_count"],
+        business_day_convention=row["business_day_convention"],
+        calendar_id=row["calendar_id"],
+        projection_curve_id=row["projection_curve_id"],
+        discount_curve_id=row["discount_curve_id"],
+    )
+
+
 IMPLEMENTED: dict[str, Callable[[Mapping], Instrument]] = {
     "FIXED_RATE_BOND": _build_fixed_rate_bond,
     "FLOATING_RATE_BOND": _build_floating_rate_bond,
+    "INTEREST_RATE_SWAP": _build_interest_rate_swap,
 }
 
 # Product types the engine is designed for but whose pricers are not written yet.
 PLANNED = {
-    "INTEREST_RATE_SWAP": "fixed leg + floating leg, multi-curve (OIS discount, index projection)",
     "FX_FORWARD": "two discount curves + FX spot, relative FX shocks",
     "EQUITY": "spot x quantity, relative equity shocks",
     "EQUITY_OPTION": "Black-Scholes, spot x vol grid, relative spot + absolute vol shocks",

@@ -58,6 +58,14 @@ SOURCE_TABLES: list[SourceTable] = [
         ("business_day_convention", S, False), ("calendar_id", S, False),
         ("projection_curve_id", S, False), ("discount_curve_id", S, False),
     ), ("business_date", "instrument_id")),
+    SourceTable("swap_terms", "POSITION_DATA", "swap_terms", _schema(
+        ("business_date", DT, False), ("instrument_id", S, False), ("currency", S, False),
+        ("effective_date", DT, False), ("maturity_date", DT, False), ("fixed_rate", D, False),
+        ("fixed_frequency", INT, False), ("fixed_day_count", S, False), ("float_index_id", S, False),
+        ("float_spread_bp", D, False), ("float_reset_frequency", INT, False), ("fixing_lag_days", INT, False),
+        ("float_day_count", S, False), ("business_day_convention", S, False), ("calendar_id", S, False),
+        ("projection_curve_id", S, False), ("discount_curve_id", S, False),
+    ), ("business_date", "instrument_id")),
     # ------------------------------------------------------------- sensitivities
     SourceTable("fo_sensitivities", "SENSITIVITIES_DATA", "fo_sensitivities", _schema(
         ("business_date", DT, False), ("position_id", S, False), ("trade_id", S, False),

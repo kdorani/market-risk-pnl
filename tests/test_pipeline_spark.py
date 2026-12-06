@@ -77,11 +77,23 @@ def test_frn_two_dimensional_grid_tracks_full_revaluation(run):
     assert (grid.var_rel_diff.abs() < 1e-3).all() and (grid.plat_style_zone == "GREEN").all()
 
 
-def test_basis_stress_hits_only_the_frns(run):
+def test_basis_stress_moves_only_sofr_positions(run):
     stress = run[0]["stress_results"]
     hyp = stress[(stress.scenario_id == "HYP_013") & (stress.level == "POSITION")].set_index("node")
     assert hyp.loc[["POS-0001", "POS-0002", "POS-0003"], "FULL_REVALUATION"].abs().max() < 1e-6
     assert hyp.loc["POS-0005", "FULL_REVALUATION"] < -10_000  # short SOFR coupons, Treasury discounting
+    assert hyp.loc["POS-0006", "FULL_REVALUATION"] < 0  # receive fixed on SOFR loses when SOFR rises
+    assert hyp.loc["POS-0007", "FULL_REVALUATION"] > 0  # pay fixed gains
+
+
+def test_swaps_are_priced_and_grid_tracks_full_revaluation(run):
+    val = run[0]["position_valuation"].set_index("position_id")
+    swaps = val.loc[["POS-0006", "POS-0007", "POS-0008"]]
+    assert (swaps.status == "OK").all()
+    assert swaps.par_rate.between(0.02, 0.06).all() and swaps.loc["POS-0008", "accrued_interest"] == 0
+    cmp = run[0]["method_comparison"]
+    grid = cmp[cmp.node.isin(swaps.index) & (cmp.method == "GRID") & cmp.scenario_set.isin(["VAR_1D", "SVAR_1D"])]
+    assert len(grid) == 6 and (grid.var_rel_diff.abs() < 2e-3).all()
 
 
 def test_portfolio_var_is_diversified(run):
