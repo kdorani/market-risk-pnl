@@ -126,6 +126,8 @@ class MarketState:
     calendars: dict[str, HolidayCalendar]
     # For each curve: (scenario rf_ids, weight matrix n_nodes x n_rf). Usually identity.
     curve_node_rf: dict[str, tuple[list[str], np.ndarray]] = field(default_factory=dict)
+    # Historical index fixings (reference data): index_id -> {fixing_date: rate (decimal)}
+    fixings: dict[str, dict[date, float]] = field(default_factory=dict)
 
     def curve(self, curve_id: str) -> ZeroCurve:
         try:
@@ -138,6 +140,20 @@ class MarketState:
             return self.calendars[calendar_id]
         except KeyError as exc:
             raise KeyError(f"Holiday calendar {calendar_id!r} not available") from exc
+
+    def fixing(self, index_id: str, fixing_date: date) -> float:
+        """Published fixing of ``index_id`` on ``fixing_date`` (no silent fallback)."""
+        try:
+            return self.fixings[index_id][fixing_date]
+        except KeyError as exc:
+            raise KeyError(f"Missing fixing for {index_id} on {fixing_date}") from exc
+
+    def curve_of_rf(self, rf_id: str) -> str | None:
+        """Curve whose node mapping uses ``rf_id`` (None if no curve uses it)."""
+        for curve_id, (rf_ids, _) in self.curve_node_rf.items():
+            if rf_id in rf_ids:
+                return curve_id
+        return None
 
     def node_rf_ids(self, curve_id: str) -> list[str]:
         return self.curve_node_rf[curve_id][0]

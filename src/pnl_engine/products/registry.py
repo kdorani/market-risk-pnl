@@ -9,6 +9,7 @@ import pandas as pd
 
 from .base import Instrument, PricerNotImplemented
 from .fixed_rate_bond import FixedRateBond
+from .floating_rate_bond import FloatingRateBond
 
 
 def _as_date(value) -> date:
@@ -38,13 +39,34 @@ def _build_fixed_rate_bond(row: Mapping) -> FixedRateBond:
     )
 
 
+def _build_floating_rate_bond(row: Mapping) -> FloatingRateBond:
+    return FloatingRateBond(
+        position_id=row["position_id"],
+        trade_id=row["trade_id"],
+        instrument_id=row["instrument_id"],
+        currency=row["currency"],
+        notional=float(row["notional"]),
+        index_id=row["index_id"],
+        spread_bp=float(row["spread_bp"]),
+        reset_frequency=int(row["reset_frequency"]),
+        fixing_lag_days=int(row["fixing_lag_days"]),
+        issue_date=_as_date(row["issue_date"]),
+        maturity_date=_as_date(row["maturity_date"]),
+        day_count=row["day_count"],
+        business_day_convention=row["business_day_convention"],
+        calendar_id=row["calendar_id"],
+        projection_curve_id=row["projection_curve_id"],
+        discount_curve_id=row["discount_curve_id"],
+    )
+
+
 IMPLEMENTED: dict[str, Callable[[Mapping], Instrument]] = {
     "FIXED_RATE_BOND": _build_fixed_rate_bond,
+    "FLOATING_RATE_BOND": _build_floating_rate_bond,
 }
 
 # Product types the engine is designed for but whose pricers are not written yet.
 PLANNED = {
-    "FLOATING_RATE_BOND": "projection + discount curves, reset schedule, current fixing",
     "INTEREST_RATE_SWAP": "fixed leg + floating leg, multi-curve (OIS discount, index projection)",
     "FX_FORWARD": "two discount curves + FX spot, relative FX shocks",
     "EQUITY": "spot x quantity, relative equity shocks",

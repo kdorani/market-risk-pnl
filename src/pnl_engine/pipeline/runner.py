@@ -15,7 +15,7 @@ from pyspark.sql import functions as F
 
 from .. import __version__
 from ..config import PROJECT_ROOT, EngineConfig
-from ..frtb import tenor_label_to_years
+from ..frtb import rf_short_labels, rf_sort_key
 from ..spark_session import get_spark
 from .aggregation import (
     aggregate_hierarchy,
@@ -34,6 +34,8 @@ from .market_data import (
     collect_shocks,
     scenario_statistics,
 )
+from .quality import DataQualityError, dq_gate, run_quality_checks
+from .sensitivities_normalization import canonical_sensitivities, reconcile_sensitivities
 from .spark_tasks import (
     CASHFLOW_SCHEMA,
     EXPOSURE_SCHEMA,
@@ -51,8 +53,6 @@ from .spark_tasks import (
     valuation_fn,
     vertex_fn,
 )
-from .quality import DataQualityError, dq_gate, run_quality_checks
-from .sensitivities_normalization import canonical_sensitivities, reconcile_sensitivities
 
 
 class VectorValidationError(RuntimeError):
@@ -95,7 +95,8 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
                  "tagged with lineage columns and persisted as an engine-owned Parquet table (stg_*).",
                  {"ingestion_summary": ingest_summary,
                   "stg_positions": _pd(staged["positions"]),
-                  "stg_bond_terms": _pd(staged["bond_terms"])})
+                  "stg_bond_terms": _pd(staged["bond_terms"]),
+                  **({"stg_frn_terms": _pd(staged["frn_terms"])} if "frn_terms" in staged else {})})
 
         # ------------------------------------------------------------------ 02 data quality
         dq = run_quality_checks(ctx, staged)
@@ -116,9 +117,10 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
         val_pdf = _pd(valuation)
         results["position_valuation"] = val_pdf
         rep.step("03", "Market data and base valuation",
-                 "Base zero curve (with its node -> scenario risk-factor mapping), bond schedules with "
-                 "business-day-adjusted pay dates and ACT/ACT ICMA accruals, and base PVs "
-                 "(dirty = PV of future cash flows; clean = dirty - accrued).",
+                 "Base zero curves (with their node -> scenario risk-factor mapping), bond schedules with "
+                 "business-day-adjusted pay dates and accruals (ACT/ACT ICMA for fixed-rate bonds, ACT/360 "
+                 "for FRNs, whose current coupon comes from the published fixing and later coupons from "
+                 "projected forwards), and base PVs (dirty = PV of future cash flows; clean = dirty - accrued).",
                  {"base_curve_and_node_mapping": curve_map, "position_valuation": val_pdf,
                   "bond_cashflows": _pd(cashflows).sort_values(["position_id", "pay_date"])})
 
@@ -144,8 +146,9 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
                   .pivot_table(index=["scenario_set", "scenario_id", "scenario_name"], columns="rf_id",
                                values="shock_value_canonical").reset_index())
         rf_cols = _tenor_sorted([c for c in sample.columns if str(c).startswith("IR.")])
-        sample = sample.rename(columns={c: c.rsplit(".", 1)[-1] for c in rf_cols})
-        tenor_order = [c.rsplit(".", 1)[-1] for c in rf_cols]
+        labels = rf_short_labels(rf_cols)
+        sample = sample.rename(columns=labels)
+        tenor_order = [labels[c] for c in rf_cols]
         sample = pd.concat([sample[sample.scenario_set == "VAR_1D"].tail(8), sample[sample.scenario_set == "STRESS_HYPO"]])
         rep.step("05", "Scenario shocks in canonical units",
                  f"Scenario sets {n_by_set}. Rate shocks are absolute, in bp, on zero rates. "
@@ -176,14 +179,14 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
         exp_pos = rcfg.get("explain_position", "")
         reval_pdf = _pd(reval)
         grid_view = (reval_pdf[(reval_pdf.position_id == exp_pos) & (reval_pdf.table_type == "GRID_NODE")]
-                     [["position_id", "axis", "node_bp", "value"]].rename(columns={"value": "pnl"}))
+                     [["position_id", "axis", "node_bp", "node2_bp", "value"]].rename(columns={"value": "pnl"}))
         weight_view = (reval_pdf[(reval_pdf.position_id == exp_pos) & (reval_pdf.table_type == "GRID_WEIGHT")]
-                       [["position_id", "rf_id", "value"]].rename(columns={"value": "dv01_weight"}))
+                       [["position_id", "axis", "rf_id", "value"]].rename(columns={"value": "dv01_weight"}))
         weight_view = weight_view.set_index("rf_id").loc[_tenor_sorted(weight_view.rf_id.tolist())].reset_index()
         lad = reval_pdf[(reval_pdf.position_id == exp_pos) & (reval_pdf.table_type == "LADDER")]
         ladder_view = lad.pivot_table(index="node_bp", columns="rf_id", values="value").reset_index()
         ladder_view = ladder_view[["node_bp", *_tenor_sorted([c for c in ladder_view.columns if str(c).startswith("IR.")])]]
-        ladder_view.columns = [c.rsplit(".", 1)[-1] if str(c).startswith("IR.") else c for c in ladder_view.columns]
+        ladder_view = ladder_view.rename(columns=rf_short_labels([c for c in ladder_view.columns if str(c).startswith("IR.")]))
         rep.step("07", "Pre-computed revaluation tables (grid and ladders)",
                  "Computed once per day by full revaluation, then re-used for every scenario set. Grid: "
                  "PnL at parallel shifts + the DV01 weights that map a scenario onto the grid axis. "
@@ -245,6 +248,7 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
         stress_view = stress.pivot_table(index=["level", "node", "scenario_id", "scenario_name"],
                                          columns="method", values="pnl").reset_index()
         stress_view = stress_view[["level", "node", "scenario_id", "scenario_name", *[m for m in cfg.methods if m in stress_view]]]
+        results["stress_results"] = stress_view
         rep.step("09", "Aggregation and risk measures (VaR, SVaR, ES, stress)",
                  f"Vectors are summed scenario-by-scenario up the hierarchy {rm['hierarchy']}; VaR is taken "
                  f"on the summed vector ({rm['quantile_method']}, {rm['var_confidence']:.0%}, 1-day; 10-day "
@@ -304,10 +308,11 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
 
 
 def _sort_by_tenor(pdf: pd.DataFrame, keys: list[str], rf_col: str = "rf_id") -> pd.DataFrame:
-    tenor = pdf[rf_col].map(lambda r: tenor_label_to_years(str(r).rsplit(".", 1)[-1]))
-    return pdf.assign(_t=tenor).sort_values([*keys, "_t"]).drop(columns="_t").reset_index(drop=True)
+    key = pdf[rf_col].map(rf_sort_key)
+    return (pdf.assign(_c=key.map(lambda k: k[0]), _t=key.map(lambda k: k[1]))
+            .sort_values([*keys, "_c", "_t"]).drop(columns=["_c", "_t"]).reset_index(drop=True))
 
 
 def _tenor_sorted(rf_ids: list[str]) -> list[str]:
-    """Sort risk-factor ids like IR.USD.TSY.ZERO.10Y by tenor rather than alphabetically."""
-    return sorted(rf_ids, key=lambda r: tenor_label_to_years(r.rsplit(".", 1)[-1]))
+    """Sort risk-factor ids like IR.USD.TSY.ZERO.10Y by curve, then tenor (not alphabetically)."""
+    return sorted(rf_ids, key=rf_sort_key)

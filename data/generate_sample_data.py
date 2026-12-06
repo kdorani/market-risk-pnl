@@ -6,7 +6,10 @@ using each system's convention (FRTB forward bump per unit of rate vs FO central
 the reconciliation step has something realistic to compare. One FO value is deliberately
 made stale to show a reconciliation break.
 
-Run from the project root:  python scripts/generate_sample_data.py
+Treasury shocks are drawn first from the main seed, so adding the SOFR curve (drawn from a
+separate stream) leaves every Treasury shock, and the fixed-rate bonds' results, unchanged.
+
+Run from the project root:  python data/generate_sample_data.py
 """
 
 from __future__ import annotations
@@ -35,14 +38,19 @@ BUSINESS_DATE = date(2026, 11, 24)
 SEED = 20261124
 SRC = ROOT / "data" / "source"
 CURVE_ID = "USD_TSY"
+SOFR_CURVE_ID = "USD_SOFR"
+INDEX_ID = "USD_SOFR_3M"  # term SOFR 3M, fixed in advance (FRN coupon index)
 CALENDAR_ID = "USNY"
 TENORS = ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "20Y", "30Y"]
-# Synthetic but plausible continuously-compounded USD Treasury zero curve (decimal)
+# Synthetic but plausible continuously-compounded zero curves (decimal)
 BASE_ZERO = [0.0395, 0.0392, 0.0385, 0.0372, 0.0358, 0.0355, 0.0362, 0.0376, 0.0395, 0.0440, 0.0448]
+SOFR_ZERO = [0.0393, 0.0390, 0.0383, 0.0368, 0.0352, 0.0347, 0.0350, 0.0360, 0.0375, 0.0408, 0.0410]
+CURVES = {CURVE_ID: ("TSY", "USD Treasury zero rate", BASE_ZERO),
+          SOFR_CURVE_ID: ("SOFR", "USD SOFR OIS zero rate", SOFR_ZERO)}
 
 
-def rf_id(label: str) -> str:
-    return f"IR.USD.TSY.ZERO.{label}"
+def rf_id(label: str, curve: str = "TSY") -> str:
+    return f"IR.USD.{curve}.ZERO.{label}"
 
 
 # ---------------------------------------------------------------------------
@@ -134,13 +142,15 @@ def hypothetical_shocks() -> list[tuple[str, np.ndarray]]:
 
 
 # ---------------------------------------------------------------------------
-# Position data: positions and bond terms
+# Position data: positions, bond terms and FRN terms
 # ---------------------------------------------------------------------------
 POSITIONS = [
-    # position_id, trade_id, book, desk, instrument, notional, trade_date
-    ("POS-0001", "TRD-BOND-0001", "RATES_BOOK_A", "USD_RATES", "DEMO-BOND-6.00-2031", 10_000_000, "2024-03-12"),
-    ("POS-0002", "TRD-BOND-0002", "RATES_BOOK_B", "USD_RATES", "DEMO-BOND-3.50-2028", -20_000_000, "2026-02-03"),
-    ("POS-0003", "TRD-BOND-0003", "RATES_BOOK_A", "USD_RATES", "DEMO-BOND-4.25-2036", 5_000_000, "2026-09-01"),
+    # position_id, trade_id, book, desk, product_type, instrument, notional, trade_date
+    ("POS-0001", "TRD-BOND-0001", "RATES_BOOK_A", "USD_RATES", "FIXED_RATE_BOND", "DEMO-BOND-6.00-2031", 10_000_000, "2024-03-12"),
+    ("POS-0002", "TRD-BOND-0002", "RATES_BOOK_B", "USD_RATES", "FIXED_RATE_BOND", "DEMO-BOND-3.50-2028", -20_000_000, "2026-02-03"),
+    ("POS-0003", "TRD-BOND-0003", "RATES_BOOK_A", "USD_RATES", "FIXED_RATE_BOND", "DEMO-BOND-4.25-2036", 5_000_000, "2026-09-01"),
+    ("POS-0004", "TRD-FRN-0004", "FRN_BOOK_C", "USD_RATES", "FLOATING_RATE_BOND", "DEMO-FRN-SOFR+45-2030", 15_000_000, "2025-09-15"),
+    ("POS-0005", "TRD-FRN-0005", "FRN_BOOK_C", "USD_RATES", "FLOATING_RATE_BOND", "DEMO-FRN-SOFR+20-2028", -8_000_000, "2026-04-07"),
 ]
 BOND_TERMS = [
     # instrument, isin, issuer, issue, maturity, coupon, freq
@@ -148,10 +158,27 @@ BOND_TERMS = [
     ("DEMO-BOND-3.50-2028", "DEMO00000002", "DEMO_SOVEREIGN", "2025-11-15", "2028-11-15", 0.0350, 2),
     ("DEMO-BOND-4.25-2036", "DEMO00000003", "DEMO_SOVEREIGN", "2026-08-15", "2036-08-15", 0.0425, 2),
 ]
+FRN_TERMS = [
+    # instrument, isin, issuer, issue, maturity, spread_bp, projection curve, discount curve
+    # POS-0004: projected and discounted on SOFR -> classic floater, tiny rate risk
+    ("DEMO-FRN-SOFR+45-2030", "DEMO00000004", "DEMO_AGENCY", "2025-09-15", "2030-09-15", 45.0, SOFR_CURVE_ID, SOFR_CURVE_ID),
+    # POS-0005: projected on SOFR, discounted on the issuer (Treasury) curve -> SOFR/TSY basis risk
+    ("DEMO-FRN-SOFR+20-2028", "DEMO00000005", "DEMO_SOVEREIGN", "2025-10-20", "2028-10-20", 20.0, SOFR_CURVE_ID, CURVE_ID),
+]
+
+
+def sofr_fixings(cal: HolidayCalendar) -> list[dict]:
+    """Daily term-SOFR-3M fixings: a smooth path from ~4.05% down to ~3.90% plus noise."""
+    rng = np.random.default_rng(SEED + 2)
+    days = cal.business_days(date(2026, 6, 1), BUSINESS_DATE)
+    path = np.linspace(0.0405, 0.0390, len(days)) + rng.normal(0, 0.00015, len(days))
+    return [{"index_id": INDEX_ID, "fixing_date": d.isoformat(), "rate": round(float(r), 6),
+             "source": "SYNTHETIC_DEMO"} for d, r in zip(days, path, strict=True)]
 
 
 def main() -> None:
     rng = np.random.default_rng(SEED)
+    rng_basis = np.random.default_rng(SEED + 1)  # separate stream: Treasury draws stay unchanged
     bd = BUSINESS_DATE.isoformat()
     for sub in ("position_data", "sensitivities_data", "shocks_data", "reference"):
         (SRC / sub).mkdir(parents=True, exist_ok=True)
@@ -166,31 +193,32 @@ def main() -> None:
 
     curve_rows = [
         {
-            "business_date": bd, "curve_id": CURVE_ID, "currency": "USD", "tenor_label": lab,
+            "business_date": bd, "curve_id": cid, "currency": "USD", "tenor_label": lab,
             "tenor_years": round(tenor_label_to_years(lab), 6), "zero_rate": z,
             "compounding": "CONTINUOUS", "interpolation": "LINEAR_ZERO",
             "curve_source": "SYNTHETIC_DEMO",
         }
-        for lab, z in zip(TENORS, BASE_ZERO, strict=True)
+        for cid, (_, _, zeros) in CURVES.items() for lab, z in zip(TENORS, zeros, strict=True)
     ]
     pd.DataFrame(curve_rows).to_csv(SRC / "reference" / "yield_curves.csv", index=False)
+    fixings = sofr_fixings(cal)
+    pd.DataFrame(fixings).to_csv(SRC / "reference" / "rate_fixings.csv", index=False)
 
     pd.DataFrame(
         [
-            {"source_system": "FO", "source_risk_factor": f"USD.TSY.ZERO.{lab}",
-             "rf_id": rf_id(lab), "mapping_status": "ACTIVE", "effective_from": "2024-01-01"}
-            for lab in TENORS
+            {"source_system": "FO", "source_risk_factor": f"USD.{short}.ZERO.{lab}",
+             "rf_id": rf_id(lab, short), "mapping_status": "ACTIVE", "effective_from": "2024-01-01"}
+            for short, _, _ in CURVES.values() for lab in TENORS
         ]
     ).to_csv(SRC / "reference" / "rf_name_mapping.csv", index=False)
 
     # ---------------- Shocks data
     pd.DataFrame(
         [
-            {"rf_id": rf_id(lab), "risk_class": "IR", "rf_type": "ZERO_RATE", "currency": "USD",
-             "curve_id": CURVE_ID, "tenor_label": lab, "tenor_years": round(tenor_label_to_years(lab), 6),
-             "shock_type": "ABSOLUTE", "shock_unit": "BP",
-             "description": f"USD Treasury zero rate {lab}"}
-            for lab in TENORS
+            {"rf_id": rf_id(lab, short), "risk_class": "IR", "rf_type": "ZERO_RATE", "currency": "USD",
+             "curve_id": cid, "tenor_label": lab, "tenor_years": round(tenor_label_to_years(lab), 6),
+             "shock_type": "ABSOLUTE", "shock_unit": "BP", "description": f"{desc} {lab}"}
+            for cid, (short, desc, _) in CURVES.items() for lab in TENORS
         ]
     ).to_csv(SRC / "shocks_data" / "risk_factors.csv", index=False)
 
@@ -201,24 +229,33 @@ def main() -> None:
         rng, len(svar_dates), vols=[10.5, 4.5, 2.5], idio=1.5, df=3.5, drift_level=0.6,
         jumps={70: 28.0, 135: 22.0, 180: -30.0},  # CPI-day style jumps
     )
-    hypo = hypothetical_shocks()
+    # SOFR = Treasury move + SOFR/TSY basis move (a common basis factor plus tenor noise)
+    def basis(n_days, common_vol, idio_vol, df):
+        common = _student_t(rng_basis, df, (n_days, 1)) * common_vol
+        return np.round(common + _student_t(rng_basis, df, (n_days, len(TENORS))) * idio_vol, 4)
+
+    var_sofr = np.round(var_shocks + basis(len(var_dates), 0.8, 0.3, 5.0), 4)
+    svar_sofr = np.round(svar_shocks + basis(len(svar_dates), 2.0, 0.6, 3.5), 4)
+    hypo = [(name, s, s) for name, s in hypothetical_shocks()]  # stresses move both curves
+    hypo.append(("SOFR_UP_25BP_TSY_UNCHANGED_BASIS", np.zeros(len(TENORS)), 25.0 * np.ones(len(TENORS))))
 
     scen_rows = []
 
-    def add(set_id, scen_id, scen_date, name, shocks):
-        for lab, s in zip(TENORS, shocks, strict=True):
-            scen_rows.append({
-                "business_date": bd, "scenario_set": set_id, "scenario_id": scen_id,
-                "scenario_date": scen_date, "scenario_name": name, "rf_id": rf_id(lab),
-                "shock_value": round(float(s), 4), "shock_unit": "BP",
-            })
+    def add(set_id, scen_id, scen_date, name, tsy, sofr):
+        for curve_short, shocks in (("TSY", tsy), ("SOFR", sofr)):
+            for lab, s in zip(TENORS, shocks, strict=True):
+                scen_rows.append({
+                    "business_date": bd, "scenario_set": set_id, "scenario_id": scen_id,
+                    "scenario_date": scen_date, "scenario_name": name, "rf_id": rf_id(lab, curve_short),
+                    "shock_value": round(float(s), 4), "shock_unit": "BP",
+                })
 
-    for i, (d, s) in enumerate(zip(var_dates, var_shocks, strict=True), start=1):
-        add("VAR_1D", f"VAR_{i:03d}", d.isoformat(), f"HIST_1D_{d.isoformat()}", s)
-    for i, (d, s) in enumerate(zip(svar_dates, svar_shocks, strict=True), start=1):
-        add("SVAR_1D", f"SVAR_{i:03d}", d.isoformat(), f"STRESSED_1D_{d.isoformat()}", s)
-    for i, (name, s) in enumerate(hypo, start=1):
-        add("STRESS_HYPO", f"HYP_{i:03d}", "", name, s)
+    for i, (d, s, s2) in enumerate(zip(var_dates, var_shocks, var_sofr, strict=True), start=1):
+        add("VAR_1D", f"VAR_{i:03d}", d.isoformat(), f"HIST_1D_{d.isoformat()}", s, s2)
+    for i, (d, s, s2) in enumerate(zip(svar_dates, svar_shocks, svar_sofr, strict=True), start=1):
+        add("SVAR_1D", f"SVAR_{i:03d}", d.isoformat(), f"STRESSED_1D_{d.isoformat()}", s, s2)
+    for i, (name, s, s2) in enumerate(hypo, start=1):
+        add("STRESS_HYPO", f"HYP_{i:03d}", "", name, s, s2)
     pd.DataFrame(scen_rows).to_csv(SRC / "shocks_data" / "scenario_shocks.csv", index=False)
 
     pd.DataFrame([
@@ -228,7 +265,7 @@ def main() -> None:
         {"business_date": bd, "scenario_set": "SVAR_1D", "description": "1-day shocks from the stressed window (calibrated to resemble the 2022 rate-hike period)",
          "window_start": svar_dates[0].isoformat(), "window_end": svar_dates[-1].isoformat(),
          "horizon_days": 1, "n_scenarios": len(svar_dates), "data_origin": "SYNTHETIC"},
-        {"business_date": bd, "scenario_set": "STRESS_HYPO", "description": "Hypothetical parallel and curve-shape stresses",
+        {"business_date": bd, "scenario_set": "STRESS_HYPO", "description": "Hypothetical parallel, curve-shape and basis stresses",
          "window_start": "", "window_end": "", "horizon_days": 1, "n_scenarios": len(hypo),
          "data_origin": "SYNTHETIC"},
     ]).to_csv(SRC / "shocks_data" / "scenario_sets.csv", index=False)
@@ -236,9 +273,9 @@ def main() -> None:
     # ---------------- Position data
     pos_df = pd.DataFrame([
         {"business_date": bd, "position_id": p, "trade_id": t, "book_id": b, "desk_id": d,
-         "product_type": "FIXED_RATE_BOND", "instrument_id": i, "currency": "USD",
+         "product_type": pt, "instrument_id": i, "currency": "USD",
          "notional": n, "trade_date": td, "source_system": "POSITION_DATA"}
-        for p, t, b, d, i, n, td in POSITIONS
+        for p, t, b, d, pt, i, n, td in POSITIONS
     ])
     pos_df.to_csv(SRC / "position_data" / "positions.csv", index=False)
     terms_df = pd.DataFrame([
@@ -249,43 +286,60 @@ def main() -> None:
         for i, isin, iss, idt, mat, c, f in BOND_TERMS
     ])
     terms_df.to_csv(SRC / "position_data" / "bond_terms.csv", index=False)
+    frn_df = pd.DataFrame([
+        {"business_date": bd, "instrument_id": i, "isin": isin, "issuer": iss, "currency": "USD",
+         "issue_date": idt, "maturity_date": mat, "index_id": INDEX_ID, "spread_bp": spread,
+         "reset_frequency": 4, "fixing_lag_days": 2, "day_count": "ACT/360",
+         "business_day_convention": "MODIFIED_FOLLOWING", "calendar_id": CALENDAR_ID,
+         "projection_curve_id": proj, "discount_curve_id": disc}
+        for i, isin, iss, idt, mat, spread, proj, disc in FRN_TERMS
+    ])
+    frn_df.to_csv(SRC / "position_data" / "frn_terms.csv", index=False)
 
     # ---------------- Sensitivities computed with each source system's convention
     tenors_y = np.array([tenor_label_to_years(t) for t in TENORS])
-    curve = ZeroCurve(CURVE_ID, "USD", tuple(TENORS), tenors_y, np.array(BASE_ZERO))
-    rf_ids = [rf_id(t) for t in TENORS]
-    market = MarketState(BUSINESS_DATE, {CURVE_ID: curve}, {CALENDAR_ID: cal},
-                         {CURVE_ID: (rf_ids, np.eye(len(rf_ids)))})
-    rows = pos_df.merge(terms_df.drop(columns=["business_date", "currency"]), on="instrument_id")
+    curves, node_rf = {}, {}
+    for cid, (short, _, zeros) in CURVES.items():
+        curves[cid] = ZeroCurve(cid, "USD", tuple(TENORS), tenors_y, np.array(zeros))
+        node_rf[cid] = ([rf_id(t, short) for t in TENORS], np.eye(len(TENORS)))
+    fix_map = {INDEX_ID: {date.fromisoformat(f["fixing_date"]): f["rate"] for f in fixings}}
+    market = MarketState(BUSINESS_DATE, curves, {CALENDAR_ID: cal}, node_rf, fix_map)
+    drop = ["business_date", "currency"]
+    rows = pd.concat([
+        pos_df[pos_df.product_type == "FIXED_RATE_BOND"].merge(terms_df.drop(columns=drop), on="instrument_id"),
+        pos_df[pos_df.product_type == "FLOATING_RATE_BOND"].merge(frn_df.drop(columns=drop), on="instrument_id"),
+    ], ignore_index=True)
 
     fo_rows, frtb_rows = [], []
     for row in rows.to_dict("records"):
         inst = build_instrument(row)
+        model = "FO_BOND_DCF_V3" if row["product_type"] == "FIXED_RATE_BOND" else "FO_FRN_DUALCURVE_V2"
         sens = bumped_rf_sensitivities(inst, market, inst.risk_factor_ids(market))
         for s in sens.itertuples():
-            label = s.rf_id.rsplit(".", 1)[1]
+            fo_name = s.rf_id.split(".", 1)[1]  # IR.USD.TSY.ZERO.1Y -> USD.TSY.ZERO.1Y
             dv01 = -s.delta_per_bp
-            if row["position_id"] == "POS-0002" and label == "1Y":
+            if row["position_id"] == "POS-0002" and fo_name == "USD.TSY.ZERO.1Y":
                 dv01 *= 1.03  # deliberately stale FO snapshot -> reconciliation break
             for stype, value, unit in (("DV01", round(dv01, 2), "USD_PER_BP_LOSS_POSITIVE"),
                                        ("GAMMA", round(s.gamma_per_bp2, 6), "USD_PER_BP2")):
                 fo_rows.append({
                     "business_date": bd, "position_id": row["position_id"], "trade_id": row["trade_id"],
-                    "risk_factor_name": f"USD.TSY.ZERO.{label}", "sensitivity_type": stype,
-                    "sensitivity_value": value, "unit": unit, "pricing_model": "FO_BOND_DCF_V3",
+                    "risk_factor_name": fo_name, "sensitivity_type": stype,
+                    "sensitivity_value": value, "unit": unit, "pricing_model": model,
                     "source_system": "FO",
                 })
-        vd = frtb_vertex_deltas(inst, market, CURVE_ID, GIRR_VERTEX_LABELS, GIRR_VERTEX_TENORS)
-        for v in vd.itertuples():
-            if abs(v.delta_per_bp) < 1e-6:
-                continue
-            frtb_rows.append({
-                "business_date": bd, "trade_id": row["trade_id"], "position_id": row["position_id"],
-                "risk_class": "GIRR", "risk_type": "DELTA", "bucket": "USD", "risk_factor": CURVE_ID,
-                "vertex": v.vertex, "sensitivity_type": "GIRR_DELTA",
-                "sensitivity_value": round(v.delta_per_bp * 1e4, 2), "unit": "USD_PER_UNIT_RATE",
-                "reporting_currency": "USD", "source_system": "FRTB",
-            })
+        for cid in inst.curve_ids():  # FRTB GIRR: one set of vertices per curve
+            vd = frtb_vertex_deltas(inst, market, cid, GIRR_VERTEX_LABELS, GIRR_VERTEX_TENORS)
+            for v in vd.itertuples():
+                if abs(v.delta_per_bp) < 1e-6:
+                    continue
+                frtb_rows.append({
+                    "business_date": bd, "trade_id": row["trade_id"], "position_id": row["position_id"],
+                    "risk_class": "GIRR", "risk_type": "DELTA", "bucket": "USD", "risk_factor": cid,
+                    "vertex": v.vertex, "sensitivity_type": "GIRR_DELTA",
+                    "sensitivity_value": round(v.delta_per_bp * 1e4, 2), "unit": "USD_PER_UNIT_RATE",
+                    "reporting_currency": "USD", "source_system": "FRTB",
+                })
     pd.DataFrame(fo_rows).to_csv(SRC / "sensitivities_data" / "fo_sensitivities.csv", index=False)
     pd.DataFrame(frtb_rows).to_csv(SRC / "sensitivities_data" / "frtb_sensitivities.csv", index=False)
 

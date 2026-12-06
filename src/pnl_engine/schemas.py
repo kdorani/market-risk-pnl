@@ -50,6 +50,14 @@ SOURCE_TABLES: list[SourceTable] = [
         ("day_count", S, False), ("business_day_convention", S, False), ("calendar_id", S, False),
         ("discount_curve_id", S, False),
     ), ("business_date", "instrument_id")),
+    SourceTable("frn_terms", "POSITION_DATA", "frn_terms", _schema(
+        ("business_date", DT, False), ("instrument_id", S, False), ("isin", S, True),
+        ("issuer", S, True), ("currency", S, False), ("issue_date", DT, False),
+        ("maturity_date", DT, False), ("index_id", S, False), ("spread_bp", D, False),
+        ("reset_frequency", INT, False), ("fixing_lag_days", INT, False), ("day_count", S, False),
+        ("business_day_convention", S, False), ("calendar_id", S, False),
+        ("projection_curve_id", S, False), ("discount_curve_id", S, False),
+    ), ("business_date", "instrument_id")),
     # ------------------------------------------------------------- sensitivities
     SourceTable("fo_sensitivities", "SENSITIVITIES_DATA", "fo_sensitivities", _schema(
         ("business_date", DT, False), ("position_id", S, False), ("trade_id", S, False),
@@ -89,6 +97,10 @@ SOURCE_TABLES: list[SourceTable] = [
     SourceTable("holiday_calendars", "REFERENCE", "holiday_calendars", _schema(
         ("calendar_id", S, False), ("holiday_date", DT, False), ("holiday_name", S, True),
     ), ("calendar_id", "holiday_date"), has_business_date=False),
+    SourceTable("rate_fixings", "REFERENCE", "rate_fixings", _schema(
+        ("index_id", S, False), ("fixing_date", DT, False), ("rate", D, False),
+        ("source", S, True),
+    ), ("index_id", "fixing_date"), has_business_date=False),
     SourceTable("rf_name_mapping", "REFERENCE", "rf_name_mapping", _schema(
         ("source_system", S, False), ("source_risk_factor", S, False), ("rf_id", S, False),
         ("mapping_status", S, False), ("effective_from", DT, False),

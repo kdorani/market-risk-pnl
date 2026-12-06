@@ -2,7 +2,7 @@
 
     python -m pnl_engine                       # default config/run_config.yaml
     python -m pnl_engine --config my.yaml --quiet
-    projection-engine --config config/run_config.yaml # after `pip install -e .`
+    pnl-engine --config config/run_config.yaml # after `pip install -e .`
 """
 
 from __future__ import annotations

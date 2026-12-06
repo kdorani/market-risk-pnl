@@ -70,6 +70,20 @@ def test_methods_agree_with_full_revaluation_for_bonds(run):
     assert pos3.loc["TAYLOR", "mean_abs_diff"] > 10 * pos3.loc["GRID", "mean_abs_diff"]
 
 
+def test_frn_two_dimensional_grid_tracks_full_revaluation(run):
+    cmp = run[0]["method_comparison"]
+    frn = cmp[cmp.node.isin(["POS-0004", "POS-0005"]) & cmp.scenario_set.isin(["VAR_1D", "SVAR_1D"])]
+    grid = frn[frn.method == "GRID"]
+    assert (grid.var_rel_diff.abs() < 1e-3).all() and (grid.plat_style_zone == "GREEN").all()
+
+
+def test_basis_stress_hits_only_the_frns(run):
+    stress = run[0]["stress_results"]
+    hyp = stress[(stress.scenario_id == "HYP_013") & (stress.level == "POSITION")].set_index("node")
+    assert hyp.loc[["POS-0001", "POS-0002", "POS-0003"], "FULL_REVALUATION"].abs().max() < 1e-6
+    assert hyp.loc["POS-0005", "FULL_REVALUATION"] < -10_000  # short SOFR coupons, Treasury discounting
+
+
 def test_portfolio_var_is_diversified(run):
     risk = run[0]["risk_measures"]
     fr = risk[(risk.method == "FULL_REVALUATION") & (risk.scenario_set == "VAR_1D")]

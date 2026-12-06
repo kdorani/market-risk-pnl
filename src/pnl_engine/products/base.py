@@ -34,6 +34,10 @@ class Instrument(ABC):
     def risk_factor_ids(self, market: MarketState) -> list[str]:
         """Scenario risk factors this instrument has non-zero exposure to."""
 
+    def curve_ids(self) -> list[str]:
+        """Curves the instrument is priced on (rates products). Empty for other products."""
+        return []
+
     def valuation_details(self, market: MarketState) -> dict:
         """Optional extra valuation fields for reporting (clean price, accrued, ...)."""
         return {}

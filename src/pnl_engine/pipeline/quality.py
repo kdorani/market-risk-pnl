@@ -81,6 +81,34 @@ def run_quality_checks(ctx: RunContext, t: dict[str, DataFrame]) -> pd.DataFrame
     add(_bad_rows("positions", "currency_matches_terms", "ERROR", pos_terms,
                   F.col("p.currency") != F.col("b.currency"), ["position_id"]))
 
+    # ---- floating-rate notes
+    frn_terms, fix = t["frn_terms"], t["rate_fixings"]
+    frns = pos.filter(F.col("product_type") == "FLOATING_RATE_BOND")
+    add(_anti_join("positions", "frn_has_terms", "ERROR", frns, frn_terms,
+                   [("instrument_id", "instrument_id")], ["position_id", "instrument_id"]))
+    pos_frn = frns.alias("p").join(frn_terms.alias("f"), "instrument_id")
+    add(_bad_rows("positions", "frn_currency_matches_terms", "ERROR", pos_frn,
+                  F.col("p.currency") != F.col("f.currency"), ["position_id"]))
+    add(_bad_rows("frn_terms", "maturity_after_issue", "ERROR", frn_terms,
+                  F.col("maturity_date") <= F.col("issue_date"), ["instrument_id"]))
+    add(_bad_rows("frn_terms", "not_matured", "ERROR", frn_terms,
+                  F.col("maturity_date") <= F.lit(ctx.cfg.business_date), ["instrument_id", "maturity_date"]))
+    add(_bad_rows("frn_terms", "reset_frequency_valid", "ERROR", frn_terms,
+                  ~_in_list("reset_frequency", [1, 2, 4, 12]), ["instrument_id", "reset_frequency"]))
+    add(_bad_rows("frn_terms", "spread_in_range", "WARN", frn_terms,
+                  F.abs("spread_bp") > 1000, ["instrument_id", "spread_bp"]))
+    add(_bad_rows("frn_terms", "day_count_supported", "ERROR", frn_terms,
+                  ~_in_list("day_count", ["ACT/360", "ACT/365F", "30/360"]), ["instrument_id", "day_count"]))
+    for col in ("projection_curve_id", "discount_curve_id"):
+        add(_anti_join("frn_terms", f"{col.replace('_id', '')}_exists", "ERROR", frn_terms, t["yield_curves"],
+                       [(col, "curve_id")], ["instrument_id", col]))
+    add(_anti_join("frn_terms", "calendar_exists", "ERROR", frn_terms, t["holiday_calendars"],
+                   [("calendar_id", "calendar_id")], ["instrument_id", "calendar_id"]))
+    add(_anti_join("frn_terms", "index_has_fixings", "ERROR", frn_terms, fix,
+                   [("index_id", "index_id")], ["instrument_id", "index_id"]))
+    add(_bad_rows("rate_fixings", "rate_in_range", "ERROR", fix,
+                  (F.col("rate") < -0.05) | (F.col("rate") > 0.25), ["index_id", "fixing_date", "rate"]))
+
     add(_bad_rows("bond_terms", "maturity_after_issue", "ERROR", terms,
                   F.col("maturity_date") <= F.col("issue_date"), ["instrument_id"]))
     add(_bad_rows("bond_terms", "not_matured", "ERROR", terms,

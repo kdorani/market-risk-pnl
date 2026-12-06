@@ -27,7 +27,7 @@ def build_market_state(staged: dict[str, DataFrame], business_date) -> tuple[Mar
             tenors=g["tenor_years"].to_numpy(float), zero_rates=g["zero_rate"].to_numpy(float),
             compounding=g["compounding"].iloc[0], interpolation=g["interpolation"].iloc[0],
         )
-    # holiday 
+    # holiday
     hol = staged["holiday_calendars"].toPandas()
     calendars = {
         cid: HolidayCalendar.from_dates(cid, g["holiday_date"].tolist()) for cid, g in hol.groupby("calendar_id")
@@ -46,7 +46,12 @@ def build_market_state(staged: dict[str, DataFrame], business_date) -> tuple[Mar
             for j in np.nonzero(w[i])[0]:
                 rows.append({"curve_id": cid, "node_label": label, "node_tenor_years": curve.tenors[i],
                              "zero_rate": curve.zero_rates[i], "rf_id": rf_ids[j], "weight": w[i, j]})
-    market = MarketState(business_date, curves, calendars, node_rf)
+    fixings: dict = {}
+    if "rate_fixings" in staged:  # optional, so callers without FRNs need not provide it
+        fx = staged["rate_fixings"].toPandas()
+        for idx, g in fx.groupby("index_id"):
+            fixings[idx] = dict(zip(g["fixing_date"], g["rate"].astype(float), strict=True))
+    market = MarketState(business_date, curves, calendars, node_rf, fixings)
     return market, pd.DataFrame(rows)
 
 

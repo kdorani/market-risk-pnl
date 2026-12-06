@@ -3,9 +3,9 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "market-risk-projection-engine"
-version = "0.2.0"
-description = "Educational market-risk projection engine: scenario PnL vectors (full revaluation, Taylor, grid, ladder), VaR and SVaR on PySpark"
+name = "market-risk-pnl"
+version = "0.3.0"
+description = "Educational market-risk projection engine: scenario PnL vectors (full revaluation, Taylor, grid, ladder) for fixed and floating-rate bonds, VaR and SVaR on PySpark"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -21,7 +21,7 @@ dependencies = [
 dev = ["pytest>=8", "ruff>=0.5"]
 
 [project.scripts]
-projection-engine = "projection_engine.cli:main"
+pnl-engine = "pnl_engine.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
