@@ -5,16 +5,12 @@ from __future__ import annotations
 
 import pandas as pd
 
-from ..frtb import tenor_label_to_years
+from ..frtb import rf_short_labels, rf_sort_key
 
 
-def _tenor_order(pairs: list[tuple[str, float]]) -> list[tuple[str, float]]:
-    def key(p):
-        try:
-            return (0, tenor_label_to_years(p[0]))
-        except ValueError:
-            return (1, p[0])
-    return sorted(pairs, key=key)
+def _rf_order(pairs: list[tuple[str, float]]) -> list[tuple[str, float]]:
+    """Sort (rf_id, value) pairs by curve, then tenor."""
+    return sorted(pairs, key=lambda p: rf_sort_key(p[0]))
 
 
 def _pick_scenarios(fr: pd.DataFrame, specs: list[str]) -> list[tuple[str, str, str]]:
@@ -39,6 +35,7 @@ def explain_position(items: pd.DataFrame, shocks_long: pd.DataFrame, position_rf
     """items: all vector items for one position (PNL + diagnostics), long format."""
     fr = items[(items.method == "FULL_REVALUATION") & (items["item"] == "PNL")]
     picks = _pick_scenarios(fr, specs)
+    labels = rf_short_labels(position_rfs)
     shock_rows, method_rows = [], []
     for label, sset, sid in picks:
         name = scenario_names.loc[(scenario_names.scenario_set == sset) & (scenario_names.scenario_id == sid),
@@ -46,7 +43,7 @@ def explain_position(items: pd.DataFrame, shocks_long: pd.DataFrame, position_rf
         name = name.iloc[0] if len(name) else sid
         tag = f"{sset}:{sid} {name}" if label == f"{sset}:{sid}" else f"{label}: {sset}:{sid} {name}"
         sh = shocks_long[(shocks_long.scenario_set == sset) & (shocks_long.scenario_id == sid)]
-        shock_rows.append({"scenario": tag, **{rf.rsplit(".", 1)[-1]: float(sh.loc[sh.rf_id == rf, "shock_value_canonical"].sum())
+        shock_rows.append({"scenario": tag, **{labels[rf]: float(sh.loc[sh.rf_id == rf, "shock_value_canonical"].sum())
                                                for rf in position_rfs}})
         sel = items[(items.scenario_set == sset) & (items.scenario_id == sid)].set_index(["method", "item"])["value"]
 
@@ -57,11 +54,14 @@ def explain_position(items: pd.DataFrame, shocks_long: pd.DataFrame, position_rf
         details = {
             "FULL_REVALUATION": "all cash flows repriced on the shocked curve (benchmark)",
             "TAYLOR": f"delta part {get('TAYLOR', 'DELTA_PNL'):,.2f} + gamma part {get('TAYLOR', 'GAMMA_PNL'):,.2f}",
-            "GRID": (f"coordinate {get('GRID', 'COORDINATE_BP'):.3f} bp (DV01-weighted average shock)"
-                     f"{'; EXTRAPOLATED beyond grid' if get('GRID', 'EXTRAPOLATED') > 0 else ''}"),
+            "GRID": ("coordinate " + "; ".join(
+                f"{i.split('|', 1)[1].split(':')[-1] + ' ' if '|' in i else ''}{v:.3f} bp"
+                for (m, i), v in sel.items() if m == "GRID" and i.startswith("COORDINATE_BP"))
+                + " (DV01-weighted average shock per curve)"
+                + ("; EXTRAPOLATED beyond grid" if get("GRID", "EXTRAPOLATED") > 0 else "")),
             "LADDER": "; ".join(
-                f"{label} {v:,.2f}" for label, v in _tenor_order(
-                    [(i.split("|", 1)[1].rsplit(".", 1)[-1], v)
+                f"{labels.get(rf, rf)} {v:,.2f}" for rf, v in _rf_order(
+                    [(i.split("|", 1)[1], v)
                      for (m, i), v in sel.items() if m == "LADDER" and i.startswith("CONTRIB|")])
             ) + ("; EXTRAPOLATED beyond ladder" if get("LADDER", "EXTRAPOLATED") > 0 else ""),
         }

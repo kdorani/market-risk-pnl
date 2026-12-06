@@ -1,7 +1,15 @@
 from .full_revaluation import full_revaluation_pnl
-from .grid_ladder import RevaluationGrid, build_parallel_grid, coordinate_weights
-from .grid_ladder import RevaluationLadder, apply_ladders, build_ladders
-from .grid_ladder import interp_with_flag
+from .grid_ladder import (
+    RevaluationGrid,
+    RevaluationLadder,
+    apply_ladders,
+    build_ladders,
+    build_parallel_grid,
+    coordinate_weights,
+    interp2_with_flag,
+    interp_with_flag,
+)
+
 #from .interpolation import interp_with_flag
 #from .ladder import RevaluationLadder, apply_ladders, build_ladders
 from .sensitivity_calculation import bumped_rf_sensitivities, frtb_vertex_deltas
@@ -20,6 +28,7 @@ __all__ = [
     "build_ladders",
     "apply_ladders",
     "interp_with_flag",
+    "interp2_with_flag",
     "bumped_rf_sensitivities",
     "frtb_vertex_deltas",
 ]

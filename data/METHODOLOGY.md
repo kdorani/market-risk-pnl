@@ -25,13 +25,40 @@ AI     = N · c/f · days(last coupon, business date) / days(period)
 clean  = V − AI
 ```
 
+**Floating-rate bond (FRN).** Quarterly schedule generated backward from maturity, accrual
+dates adjusted MODIFIED_FOLLOWING, ACT/360 accrual factor `τ_j`. Each coupon is fixed in advance
+on the fixing date `f_j` = period start − 2 USNY business days. Two curves are used: the
+**projection curve** `P` for forward rates and the **discount curve** `D` for discounting.
+
+```
+rate_j = fixing(f_j)                                  if f_j ≤ business date (published, from rate_fixings)
+       = F_j = (DF_P(t_s,j) / DF_P(t_e,j) − 1) / τ_j    otherwise (simply compounded forward)
+CF_j   = N · (rate_j + spread) · τ_j  (+ N at maturity)
+V      = Σ_j CF_j · DF_D(t_pay,j)
+AI     = N · (fixing + spread) · ACT/360(period start, business date)
+```
+
+`N·F_j·τ_j = N·(DF_P(t_s)/DF_P(t_e) − 1)`, so when `P = D`, the spread is zero and pay dates
+equal accrual end dates, the coupons telescope and `V = N·DF(next period start)`: a floater is at
+par on its reset date (`tests/test_floating_rate_bond.py::test_par_identity_zero_spread_same_curve`).
+Two consequences for risk:
+
+* **Single-curve FRN** (POS-0004): rate risk comes only from the already-fixed current coupon
+  (discounted to the next reset) and the spread annuity, so the delta is small (about −135/bp on 15M).
+* **Two-curve FRN** (POS-0005, SOFR projection, Treasury discount): forwards rise with SOFR and
+  discount factors fall with Treasury. The two curve deltas are large and opposite (−1,354 vs
+  +1,482/bp on −8M), so the position is mainly a SOFR/Treasury **basis** position.
+
+Shocks are applied per curve: each curve's pillars have their own scenario risk factors
+(`IR.USD.TSY.ZERO.*`, `IR.USD.SOFR.ZERO.*`), so a scenario moves `P` and `D` independently.
+
 ## 2. Sensitivities and their conventions
 
 | | Definition | Basis |
 |---|---|---|
 | Engine delta | `(V(+1bp) − V(−1bp)) / 2` per pillar | curve pillars (= scenario risk factors) |
 | Engine gamma | `V(+1bp) − 2V + V(−1bp)` per bp² | curve pillars |
-| FRTB GIRR delta (MAR21.19) | `(V(r_k + 0.0001) − V(r_k)) / 0.0001` | FRTB vertices 0.25Y…30Y (triangular bump on the vertex grid) |
+| FRTB GIRR delta (MAR21.19) | `(V(r_k + 0.0001) − V(r_k)) / 0.0001` | FRTB vertices 0.25Y…30Y of **one curve at a time** (triangular bump on the vertex grid); a two-curve FRN gets one set per curve |
 | FO DV01 | `−(V(+1bp) − V(−1bp)) / 2` (positive = loss) | FO buckets (FO names, mapped via Reference) |
 | FO gamma | diagonal key-rate gamma per bp² | FO buckets |
 
@@ -70,6 +97,10 @@ It runs as a Spark join and aggregation. Known error sources:
   `∂²V/∂z_i∂z_j ≠ 0`. On a +200bp parallel shift of the 2036 bond this costs about USD 9k.
 * **Basis mismatch:** FRTB has no 7Y vertex, so a scenario whose 7Y shock is not linear
   between 5Y and 10Y is mis-measured. This causes the +2.4% VaR difference on the 2036 bond.
+  The same effect at the short end hits the single-curve FRN: its main exposure is the current
+  coupon paid in about 3 weeks (1M pillar), while the first FRTB vertex is 3M (+4.5% VaR).
+* **Cross-curve gamma:** for the two-curve FRN, `∂²V/∂z_P∂z_D ≠ 0` (a higher forward is
+  discounted at a lower DF). On +200bp on both curves Taylor gives +18.2k against +25.5k.
   `tests/test_methods.py::test_vertex_basis_mapping_error_for_kinked_shock` shows it in isolation.
 
 ### 4.3 Grid
@@ -79,6 +110,18 @@ A scenario's coordinate is its DV01-weighted average shock:
 u_s = Σ_i w_i x_{s,i},   w_i = δ_i / Σ_j δ_j        (equal weights if Σδ ≈ 0)
 PnL_s ≈ interp(G, u_s)
 ```
+
+**One axis per curve.** An instrument that depends on two curves (the two-curve FRN) gets a 2-D
+grid, `G(u, v) = V(curve-1 RFs + u, curve-2 RFs + v) − V` on the node × node lattice (23 × 23 =
+529 revaluations). Coordinates are computed per curve, with weights normalised within each
+curve, and the PnL is interpolated bilinearly (`interp2_with_flag`). Two reasons:
+
+* With one combined axis, the weights `δ_i / Σδ` blow up when the curve deltas nearly cancel
+  (Σδ ≈ +128 against ±1,400 per curve), and a basis move cannot be represented at all.
+* The 2-D grid contains the cross-curve convexity, so it is exact on any pair of parallel curve
+  moves that falls on the nodes.
+
+Single-curve instruments keep the 1-D grid, so their results do not change.
 * **First order is preserved:** `(Σδ) · u_s = Σ δ_i x_{s,i}`.
 * **Parallel convexity is exact:** it comes from the revaluations.
 * **Curve shape is compressed into one number.** That is visible on twist scenarios.
@@ -94,7 +137,9 @@ Pre-computed once per risk factor `i`: `L_i(u) = V(RF i shifted by u, all others
 PnL_s ≈ Σ_i interp(L_i, x_{s,i})
 ```
 It captures each factor's own non-linearity exactly at the nodes. It misses interactions between
-factors (cross-gamma), so on large parallel moves it diverges like diagonal-gamma Taylor.
+factors (cross-gamma), so on large parallel moves it diverges like diagonal-gamma Taylor. The
+two-curve FRN shows this most clearly, because its main convexity is the SOFR × Treasury cross
+term, which no single-factor ladder sees.
 
 ## 5. Risk measures
 

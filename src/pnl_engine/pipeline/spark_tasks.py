@@ -36,18 +36,19 @@ LINEAGE_COLS = ["_source_system", "_source_object", "_load_ts", "run_id"]
 VALUATION_SCHEMA = (
     "position_id string, product_type string, status string, message string, base_pv double, "
     "dirty_pv double, accrued_interest double, clean_pv double, clean_price_per_100 double, "
-    "dirty_price_per_100 double, macaulay_duration_years double, n_future_cashflows int, "
-    "final_maturity_years double"
+    "dirty_price_per_100 double, macaulay_duration_years double, current_coupon_rate double, "
+    "n_future_cashflows int, final_maturity_years double"
 )
 CASHFLOW_SCHEMA = (
-    "position_id string, period_start date, period_end date, pay_date date, accrual_factor double, "
-    "coupon double, principal double, amount double, t_years double, zero_rate double, "
-    "discount_factor double, pv double"
+    "position_id string, period_start date, period_end date, pay_date date, fixing_date date, "
+    "rate_type string, coupon_rate double, accrual_factor double, coupon double, principal double, "
+    "amount double, t_years double, zero_rate double, discount_factor double, pv double"
 )
 EXPOSURE_SCHEMA = "position_id string, rf_id string, delta_per_bp double, gamma_per_bp2 double"
 VERTEX_SCHEMA = "position_id string, sens_rf_key string, engine_delta_per_bp double"
 REVAL_SCHEMA = (
-    "position_id string, table_type string, axis string, rf_id string, node_bp double, value double"
+    "position_id string, table_type string, axis string, rf_id string, node_bp double, "
+    "node2_bp double, value double"
 )
 VECTOR_SCHEMA = (
     "position_id string, scenario_set string, scenario_id string, scenario_date string, "
@@ -55,11 +56,28 @@ VECTOR_SCHEMA = (
 )
 
 
+# product type -> staged terms table holding its static data
+TERMS_TABLES = {"FIXED_RATE_BOND": "bond_terms", "FLOATING_RATE_BOND": "frn_terms"}
+
+
 def instrument_frame(staged: dict[str, DataFrame]) -> DataFrame:
-    """Positions joined to their product terms (one row per position)."""
+    """Positions joined to their product terms (one row per position).
+
+    Each product type is joined to its own terms table; the pieces are stacked with
+    unionByName(allowMissingColumns=True), so e.g. coupon_rate is null on FRN rows and
+    spread_bp is null on fixed-rate rows. Product types without a terms table pass through
+    and are reported by the valuation step.
+    """
     pos = staged["positions"].drop(*LINEAGE_COLS)
-    terms = staged["bond_terms"].drop("business_date", "currency", *LINEAGE_COLS)
-    return pos.join(terms, "instrument_id", "left")
+    parts = []
+    for product_type, table in TERMS_TABLES.items():
+        terms = staged[table].drop("business_date", "currency", *LINEAGE_COLS)
+        parts.append(pos.filter(F.col("product_type") == product_type).join(terms, "instrument_id", "left"))
+    parts.append(pos.filter(~F.col("product_type").isin(list(TERMS_TABLES))))
+    out = parts[0]
+    for p in parts[1:]:
+        out = out.unionByName(p, allowMissingColumns=True)
+    return out
 
 
 def _instruments(pdf: pd.DataFrame):
@@ -107,7 +125,7 @@ def cashflow_fn(market: MarketState):
                     cf = inst.cashflows(market)
                     cf.insert(0, "position_id", row["position_id"])
                     frames.append(cf)
-            yield pd.concat(frames)[cols] if frames else pd.DataFrame(columns=cols)
+            yield pd.concat(frames).reindex(columns=cols) if frames else pd.DataFrame(columns=cols)
 
     return fn
 
@@ -133,16 +151,16 @@ def vertex_fn(market: MarketState):
         for pdf in batches:
             frames = []
             for row, inst, err in _instruments(pdf):
-                if err is None and hasattr(inst, "discount_curve_id"):
-                    cid = inst.discount_curve_id
-                    v = frtb_vertex_deltas(inst, market, cid, GIRR_VERTEX_LABELS, GIRR_VERTEX_TENORS)
-                    v = v[v["delta_per_bp"].abs() > 1e-6]
-                    ccy = market.curve(cid).currency
-                    frames.append(pd.DataFrame({
-                        "position_id": row["position_id"],
-                        "sens_rf_key": [f"GIRR|{ccy}|{cid}|{x}" for x in v["vertex"]],
-                        "engine_delta_per_bp": v["delta_per_bp"].to_numpy(),
-                    }))
+                if err is None:
+                    for cid in inst.curve_ids():  # one set of FRTB vertices per curve
+                        v = frtb_vertex_deltas(inst, market, cid, GIRR_VERTEX_LABELS, GIRR_VERTEX_TENORS)
+                        v = v[v["delta_per_bp"].abs() > 1e-6]
+                        ccy = market.curve(cid).currency
+                        frames.append(pd.DataFrame({
+                            "position_id": row["position_id"],
+                            "sens_rf_key": [f"GIRR|{ccy}|{cid}|{x}" for x in v["vertex"]],
+                            "engine_delta_per_bp": v["delta_per_bp"].to_numpy(),
+                        }))
             yield pd.concat(frames) if frames else pd.DataFrame(
                 columns=["position_id", "sens_rf_key", "engine_delta_per_bp"])
 
@@ -160,17 +178,27 @@ def revaluation_tables_fn(market: MarketState, grid_nodes: list[float], ladder_s
                 pid = row["position_id"]
                 rf_ids = inst.risk_factor_ids(market)
                 sens = bumped_rf_sensitivities(inst, market, rf_ids)
-                grid = build_parallel_grid(inst, market, rf_ids, sens["delta_per_bp"].to_numpy(), grid_nodes)
+                rf_axes = [market.curve_of_rf(rf) for rf in rf_ids]  # one grid axis per curve
+                grid = build_parallel_grid(inst, market, rf_ids, sens["delta_per_bp"].to_numpy(),
+                                           grid_nodes, rf_axes)
+                if grid.pnl.ndim == 1:
+                    node1, node2, values = grid.nodes, np.nan, grid.pnl
+                else:  # 2-D: one row per (axis-0 node, axis-1 node)
+                    node1 = np.repeat(grid.nodes, len(grid.nodes))
+                    node2 = np.tile(grid.nodes, len(grid.nodes))
+                    values = grid.pnl.ravel()
                 frames.append(pd.DataFrame({"position_id": pid, "table_type": "GRID_NODE", "axis": grid.axis,
-                                            "rf_id": None, "node_bp": grid.nodes, "value": grid.pnl}))
-                frames.append(pd.DataFrame({"position_id": pid, "table_type": "GRID_WEIGHT", "axis": grid.axis,
-                                            "rf_id": grid.coord_rf_ids, "node_bp": np.nan,
+                                            "rf_id": None, "node_bp": node1, "node2_bp": node2, "value": values}))
+                frames.append(pd.DataFrame({"position_id": pid, "table_type": "GRID_WEIGHT",
+                                            "axis": grid.coord_axis or grid.axis,
+                                            "rf_id": grid.coord_rf_ids, "node_bp": np.nan, "node2_bp": np.nan,
                                             "value": grid.coord_weights}))
                 for lad in build_ladders(inst, market, rf_ids, ladder_shifts):
                     frames.append(pd.DataFrame({"position_id": pid, "table_type": "LADDER", "axis": "RF_SHIFT_BP",
-                                                "rf_id": lad.rf_id, "node_bp": lad.shifts, "value": lad.pnl}))
+                                                "rf_id": lad.rf_id, "node_bp": lad.shifts, "node2_bp": np.nan,
+                                                "value": lad.pnl}))
             yield pd.concat(frames) if frames else pd.DataFrame(
-                columns=["position_id", "table_type", "axis", "rf_id", "node_bp", "value"])
+                columns=["position_id", "table_type", "axis", "rf_id", "node_bp", "node2_bp", "value"])
 
     return fn
 
@@ -190,14 +218,26 @@ def apply_revaluation_tables_fn(shocks: ScenarioShocks, grid_policy: str, ladder
         pid = pdf["position_id"].iloc[0]
         frames = []
         if "GRID" in methods:
-            nodes = pdf[pdf.table_type == "GRID_NODE"].sort_values("node_bp")
+            nodes = pdf[pdf.table_type == "GRID_NODE"]
             weights = pdf[pdf.table_type == "GRID_WEIGHT"]
-            grid = RevaluationGrid(pid, nodes["axis"].iloc[0], nodes["node_bp"].to_numpy(),
-                                   nodes["value"].to_numpy(), weights["rf_id"].tolist(),
-                                   weights["value"].to_numpy())
+            axis = nodes["axis"].iloc[0]
+            if "|" not in axis:  # 1-D grid
+                nodes = nodes.sort_values("node_bp")
+                grid = RevaluationGrid(pid, axis, nodes["node_bp"].to_numpy(), nodes["value"].to_numpy(),
+                                       weights["rf_id"].tolist(), weights["value"].to_numpy())
+            else:  # 2-D grid: rebuild the (n x n) PnL matrix
+                mat = nodes.pivot_table(index="node_bp", columns="node2_bp", values="value").sort_index()
+                mat = mat[sorted(mat.columns)]
+                grid = RevaluationGrid(pid, axis, mat.index.to_numpy(), mat.to_numpy(),
+                                       weights["rf_id"].tolist(), weights["value"].to_numpy(),
+                                       weights["axis"].tolist())
             pnl, coord, flag = grid.apply(shocks, grid_policy)
-            frames += [long(pid, "GRID", "PNL", pnl), long(pid, "GRID", "COORDINATE_BP", coord),
-                       long(pid, "GRID", "EXTRAPOLATED", flag.astype(float))]
+            frames += [long(pid, "GRID", "PNL", pnl), long(pid, "GRID", "EXTRAPOLATED", flag.astype(float))]
+            if coord.ndim == 1:
+                frames.append(long(pid, "GRID", "COORDINATE_BP", coord))
+            else:
+                frames += [long(pid, "GRID", f"COORDINATE_BP|{name}", coord[:, k])
+                           for k, name in enumerate(grid.axis_names)]
         if "LADDER" in methods:
             lads = [
                 RevaluationLadder(pid, rf, g["node_bp"].to_numpy(), g["value"].to_numpy())

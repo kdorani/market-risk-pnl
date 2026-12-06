@@ -15,3 +15,5 @@ metastore_db/
 derby.log
 .sparkStaging/
 .env
+run_log.txt
+*.log

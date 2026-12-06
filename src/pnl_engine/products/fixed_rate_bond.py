@@ -74,6 +74,9 @@ class FixedRateBond(Instrument):
                     "period_start": start,
                     "period_end": end,
                     "pay_date": pay,
+                    "fixing_date": None,
+                    "rate_type": "FIXED",
+                    "coupon_rate": self.coupon_rate,
                     "accrual_factor": accrual,
                     "coupon": coupon,
                     "principal": principal,
@@ -126,8 +129,12 @@ class FixedRateBond(Instrument):
         df = market.curve(self.discount_curve_id).discount_factor(t) # discount factor
         return float((cf * df).sum())
 
+    def curve_ids(self) -> list[str]:
+        return [self.discount_curve_id]
+
     def pv_with_basis_shifts(
-        self, market: MarketState, basis_tenors: np.ndarray, shifts_bp: np.ndarray
+        self, market: MarketState, basis_tenors: np.ndarray, shifts_bp: np.ndarray,
+        curve_id: str | None = None,
     ) -> np.ndarray:
         """PV when the zero curve is shifted by ``shifts_bp`` given on ``basis_tenors``.
 
@@ -148,6 +155,8 @@ class FixedRateBond(Instrument):
         w = linear_interp_weights(basis_tenors, t)  # (n_basis, n_flows) # basis_tenors is curve.tenors
         #w maps curve.tenors (what is shifted) to cashflow time t.
         shift = np.atleast_2d(shifts_bp) @ w * BP  # (n_scenarios, n_flows)
+        if curve_id is not None and curve_id != self.discount_curve_id:
+            shift = np.zeros_like(shift)  # the shifted curve is not used by this bond
         return (cf * np.exp(-(r + shift) * t)).sum(axis=1)
 
     def revalue(self, market: MarketState, shocks: ScenarioShocks) -> np.ndarray:
@@ -162,7 +171,6 @@ class FixedRateBond(Instrument):
             self._cash_flow_schedule_cache[market.valuation_date] = self._build_cashflows(market)
         flows = self._cash_flow_schedule_cache[market.valuation_date]
         t = flows["t_years"].to_numpy()
-        cf = flows["amount"].to_numpy()
 
         curve = market.curve(self.discount_curve_id)
         node_used = linear_interp_weights(curve.tenors, t).sum(axis=1) > 0
@@ -189,6 +197,7 @@ class FixedRateBond(Instrument):
             "clean_price_per_100": 100.0 * clean / self.notional,
             "dirty_price_per_100": 100.0 * dirty / self.notional,
             "macaulay_duration_years": macaulay,
+            "current_coupon_rate": self.coupon_rate,
             "n_future_cashflows": int(len(t)),
             "final_maturity_years": float(t.max()),
         }

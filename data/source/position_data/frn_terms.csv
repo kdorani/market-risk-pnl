@@ -1,0 +1,3 @@
+business_date,instrument_id,isin,issuer,currency,issue_date,maturity_date,index_id,spread_bp,reset_frequency,fixing_lag_days,day_count,business_day_convention,calendar_id,projection_curve_id,discount_curve_id
+2026-11-24,DEMO-FRN-SOFR+45-2030,DEMO00000004,DEMO_AGENCY,USD,2025-09-15,2030-09-15,USD_SOFR_3M,45.0,4,2,ACT/360,MODIFIED_FOLLOWING,USNY,USD_SOFR,USD_SOFR
+2026-11-24,DEMO-FRN-SOFR+20-2028,DEMO00000005,DEMO_SOVEREIGN,USD,2025-10-20,2028-10-20,USD_SOFR_3M,20.0,4,2,ACT/360,MODIFIED_FOLLOWING,USNY,USD_SOFR,USD_TSY

@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("convert_treasury_csv", ROOT / "scripts" / "convert_treasury_csv.py")
+spec = importlib.util.spec_from_file_location("convert_treasury_csv", ROOT / "data" / "convert_treasury_csv.py")
 conv = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(conv)
 
@@ -33,8 +33,11 @@ def test_converter_replaces_var_and_svar_sets(tmp_path):
                "--svar-start", "2022-03-01", "--svar-end", "2023-02-28", "--shocks-dir", str(shocks_dir)])
     shocks = pd.read_csv(shocks_dir / "scenario_shocks.csv")
     counts = shocks.groupby("scenario_set")["scenario_id"].nunique()
-    assert counts["VAR_1D"] == 260 and counts["STRESS_HYPO"] == 12 and counts["SVAR_1D"] > 200
-    assert shocks.groupby(["scenario_set", "scenario_id"]).size().eq(11).all()
+    assert counts["VAR_1D"] == 260 and counts["STRESS_HYPO"] == 13 and counts["SVAR_1D"] > 200
+    # 11 tenors x 2 curves (Treasury + SOFR) per scenario
+    assert shocks.groupby(["scenario_set", "scenario_id"]).size().eq(22).all()
+    var = shocks[shocks.scenario_set == "VAR_1D"].pivot_table(index="scenario_id", columns="rf_id", values="shock_value")
+    assert np.allclose(var["IR.USD.SOFR.ZERO.5Y"], var["IR.USD.TSY.ZERO.5Y"])  # zero-basis proxy
     sets = pd.read_csv(shocks_dir / "scenario_sets.csv").set_index("scenario_set")
     assert sets.loc["VAR_1D", "data_origin"] == "US_TREASURY_PAR_YIELDS"
     assert sets.loc["SVAR_1D", "n_scenarios"] == counts["SVAR_1D"]

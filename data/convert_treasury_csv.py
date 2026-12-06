@@ -5,13 +5,18 @@
    e.g. 2022.csv, 2023.csv for the stressed window and 2025.csv, 2026.csv for the last year.
 2. Run from the project root:
 
-   python scripts/convert_treasury_csv.py --csv 2025.csv 2026.csv 2022.csv 2023.csv \
+   python data/convert_treasury_csv.py --csv 2025.csv 2026.csv 2022.csv 2023.csv \
        --business-date 2026-11-24 --svar-start 2022-03-01 --svar-end 2023-02-28
 
 The 1-day changes of par yields are used as absolute zero-rate shocks in bp (a common
 simplification; a production engine would bootstrap zero curves first). The hypothetical
-STRESS_HYPO set, the base curve and all sensitivities are left unchanged, so the rest of the
+STRESS_HYPO set, the base curves and all sensitivities are left unchanged, so the rest of the
 sample data stays consistent.
+
+The USD SOFR curve gets the same daily change as Treasury at each tenor (a zero-basis proxy),
+because free daily SOFR swap-curve history is not published alongside the Treasury file. The
+SOFR/Treasury basis risk of the FRNs then only shows up in the STRESS_HYPO set (HYP_013);
+pass --no-sofr to write Treasury shocks only.
 """
 
 from __future__ import annotations
@@ -56,14 +61,17 @@ def daily_changes_bp(yields_pct: pd.DataFrame) -> pd.DataFrame:
     return (yields_pct.diff() * 100.0).dropna()  # percent -> bp
 
 
-def to_long(changes: pd.DataFrame, scenario_set: str, prefix: str, name_prefix: str, bd: str) -> pd.DataFrame:
+def to_long(changes: pd.DataFrame, scenario_set: str, prefix: str, name_prefix: str, bd: str,
+            curves: tuple[str, ...] = ("TSY", "SOFR")) -> pd.DataFrame:
+    """One row per (scenario, curve, tenor). Every curve in ``curves`` gets the Treasury change."""
     rows = []
     for i, (d, row) in enumerate(changes.iterrows(), start=1):
-        for tenor in TENORS:
-            rows.append({"business_date": bd, "scenario_set": scenario_set, "scenario_id": f"{prefix}_{i:03d}",
-                         "scenario_date": d.date().isoformat(), "scenario_name": f"{name_prefix}_{d.date()}",
-                         "rf_id": f"IR.USD.TSY.ZERO.{tenor}", "shock_value": round(float(row[tenor]), 4),
-                         "shock_unit": "BP"})
+        for curve in curves:
+            for tenor in TENORS:
+                rows.append({"business_date": bd, "scenario_set": scenario_set, "scenario_id": f"{prefix}_{i:03d}",
+                             "scenario_date": d.date().isoformat(), "scenario_name": f"{name_prefix}_{d.date()}",
+                             "rf_id": f"IR.USD.{curve}.ZERO.{tenor}", "shock_value": round(float(row[tenor]), 4),
+                             "shock_unit": "BP"})
     return pd.DataFrame(rows)
 
 
@@ -75,7 +83,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--svar-start", type=date.fromisoformat, required=True)
     ap.add_argument("--svar-end", type=date.fromisoformat, required=True)
     ap.add_argument("--shocks-dir", type=Path, default=SHOCKS_DIR)
+    ap.add_argument("--no-sofr", action="store_true", help="write Treasury shocks only (no SOFR proxy rows)")
     args = ap.parse_args(argv)
+    curves = ("TSY",) if args.no_sofr else ("TSY", "SOFR")
 
     bd = args.business_date.isoformat()
     chg = daily_changes_bp(load_treasury(args.csv))
@@ -89,8 +99,8 @@ def main(argv: list[str] | None = None) -> None:
     shocks_path, sets_path = args.shocks_dir / "scenario_shocks.csv", args.shocks_dir / "scenario_sets.csv"
     old = pd.read_csv(shocks_path)
     keep = old[~old["scenario_set"].isin(["VAR_1D", "SVAR_1D"])].assign(business_date=bd)
-    new = pd.concat([to_long(var, "VAR_1D", "VAR", "UST_1D", bd),
-                     to_long(svar, "SVAR_1D", "SVAR", "UST_STRESSED_1D", bd), keep])
+    new = pd.concat([to_long(var, "VAR_1D", "VAR", "UST_1D", bd, curves),
+                     to_long(svar, "SVAR_1D", "SVAR", "UST_STRESSED_1D", bd, curves), keep])
     new.to_csv(shocks_path, index=False)
 
     sets = pd.read_csv(sets_path).assign(business_date=bd)

@@ -46,3 +46,23 @@ def tenor_label_to_years(label: str) -> float:
     if unit == "D":
         return value / 365.0
     raise ValueError(f"Cannot parse tenor label {label!r}")
+
+
+def rf_sort_key(rf_id: str) -> tuple[str, float]:
+    """Sort key for ids like IR.USD.TSY.ZERO.10Y: by curve prefix, then by tenor."""
+    prefix, _, tenor = str(rf_id).rpartition(".")
+    try:
+        return prefix, tenor_label_to_years(tenor)
+    except ValueError:
+        return str(rf_id), 0.0
+
+
+def rf_short_labels(rf_ids: list[str]) -> dict[str, str]:
+    """Readable column labels: just the tenor ('5Y') when all ids share one curve,
+    otherwise curve + tenor ('SOFR.5Y', 'TSY.5Y') so labels stay unique."""
+    prefixes = {str(r).rpartition(".")[0] for r in rf_ids}
+    out = {}
+    for r in rf_ids:
+        parts = str(r).split(".")
+        out[r] = parts[-1] if len(prefixes) == 1 or len(parts) < 3 else f"{parts[-3]}.{parts[-1]}"
+    return out

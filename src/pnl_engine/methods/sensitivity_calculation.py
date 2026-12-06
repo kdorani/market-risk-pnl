@@ -44,12 +44,14 @@ def frtb_vertex_deltas(
     """FRTB GIRR-style delta: forward 1bp bump of each vertex (triangular basis on the
     vertex grid), reported per bp. FRTB itself divides by 0.0001 (per unit of rate);
     the unit conversion happens in the sensitivity canonicalisation step.
+    Only ``curve_id`` is bumped, so a two-curve instrument (e.g. an FRN projected on SOFR
+    and discounted on Treasury) gets one separate set of vertex deltas per curve.
     """
     if not hasattr(instrument, "pv_with_basis_shifts"):
         return pd.DataFrame(columns=["curve_id", "vertex", "delta_per_bp"])
     n = len(vertex_tenors)
     shifts = np.vstack([np.zeros(n), np.eye(n) * bump_bp])
-    pv = instrument.pv_with_basis_shifts(market, np.asarray(vertex_tenors), shifts)
+    pv = instrument.pv_with_basis_shifts(market, np.asarray(vertex_tenors), shifts, curve_id=curve_id)
     return pd.DataFrame(
         {
             "curve_id": curve_id,
