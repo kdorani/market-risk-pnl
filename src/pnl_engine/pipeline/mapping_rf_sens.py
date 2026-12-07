@@ -6,6 +6,7 @@ Three mappings are produced:
 * sensitivity risk factor (FRTB vertex / FO bucket name) -> scenario risk factor(s) with
   interpolation weights, so that Taylor can apply scenario shocks to sensitivities that live on a
   different tenor grid (e.g. FRTB has a 15Y vertex, the scenario grid has 7Y but no 15Y).
+  FRTB FX deltas (one per currency pair) map one-to-one to the pair's FX spot risk factor.
 """
 
 from __future__ import annotations
@@ -14,8 +15,8 @@ import pandas as pd
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from ..curves import linear_interp_weights
-from ..frtb import GIRR_VERTICES
+from ..curves import MarketState, linear_interp_weights
+from ..frtb import FX_VERTEX, GIRR_VERTICES
 
 SENS_MAP_SCHEMA = (
     "sens_source string, sens_rf_key string, rf_id string, weight double, mapping_rule string"
@@ -40,6 +41,13 @@ def map_sensitivity_risk_factors(
     )
     for k in frtb_keys.itertuples(index=False):
         key = f"{k.risk_class}|{k.bucket}|{k.risk_factor}|{k.vertex}"
+        if k.risk_class == "FX":  # FX delta on a currency pair -> that pair's spot risk factor
+            fx_rf = MarketState.fx_spot_rf(k.risk_factor)
+            if k.vertex == FX_VERTEX and fx_rf in set(rf.loc[rf["rf_type"] == "FX_SPOT", "rf_id"]):
+                rows.append(("FRTB", key, fx_rf, 1.0, "FX_SPOT_PAIR"))
+            else:
+                exceptions.append({"sens_source": "FRTB", "sens_rf_key": key, "reason": "no FX spot risk factor for this pair"})
+            continue
         crf = rf[(rf["curve_id"] == k.risk_factor) & (rf["rf_type"] == "ZERO_RATE")].sort_values("tenor_years")
         if k.risk_class != "GIRR" or crf.empty or k.vertex not in GIRR_VERTICES:
             exceptions.append({"sens_source": "FRTB", "sens_rf_key": key, "reason": "no scenario risk factors on this curve"})

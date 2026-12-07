@@ -1,7 +1,8 @@
 # Methodology
 
 Notation: `V` = position PV (dirty, position currency); `s` = scenario; `x_{s,i}` = shock of risk
-factor `i` in scenario `s` (bp); `PnL_s = V(shocked market_s) − V(base market)`.
+factor `i` in scenario `s` in canonical units (bp for rates, decimal relative move for an FX spot);
+`PnL_s = V(shocked market_s) − V(base market)`.
 
 ## 1. Curve and bond pricing
 
@@ -68,25 +69,62 @@ therefore has risk at the next reset (1M pillar here, positive delta) and at mat
 and exactly zero delta at pillars that only the forwards touch (3M for POS-0006). Economically a
 receiver swap is a long fixed-rate bond financed by a short FRN.
 
+**FX forward.** Buy (N > 0) or sell (N < 0) N units of the base currency (EUR in EURUSD, USD in USDCAD)
+against the quote currency at the contract rate K on the delivery date T. S = spot (quote per 1 base)
+from `fx_spot_rates`. The formulas below give the PV in the quote currency (EURUSD case: USD).
+
+```
+DF_b = DF_EUR_ESTR(T),  DF_q = DF_USD_SOFR(T)
+F    = S · DF_b / DF_q                              (covered interest parity: the at-market forward)
+V    = N · (S · DF_b − K · DF_q)  =  N · DF_q · (F − K)
+V_s  = N · (S (1 + r_s) · DF_b,s − K · DF_q,s)      (r_s = relative spot shock, decimal)
+FX delta  ∂V/∂r = N · S · DF_b      (per unit relative move; per 1% = × 0.01); FX gamma = 0
+rate deltas: EUR curve ≈ −N S DF_b T · 1bp,  USD curve ≈ +N K DF_q T · 1bp
+```
+
+**Position currency = base currency (USDCAD reported in USD).** The quote-currency PV is converted
+at the spot, so in a scenario at the shocked spot:
+
+```
+V    = PV_quote / S = N · (DF_USD − K · DF_CAD / S)
+V_s  = N · (DF_USD,s − K · DF_CAD,s / (S (1 + r_s)))
+FX delta  = N · K · DF_CAD / S,   FX gamma = −2 · N · K · DF_CAD / S     (per unit relative move)
+```
+
+The PV is convex in the spot (1 / (1 + r)), so second-order Taylor leaves a third-order error and the
+FRTB forward-bump delta differs from the central delta by γ · 0.01 / 2 (1% for POS-0011).
+
+Each leg is a zero-coupon bond in its own currency, so a parallel move of both curves nearly
+cancels and the rate risk is the EUR–USD differential at T. The only non-linearity in r is the
+**cross term** with the base curve: `N S r (DF_b,s − DF_b)`. Simplifications: the spot lag (T+2)
+is ignored (both DFs are read from the business date) and no cross-currency basis is applied.
+
 Shocks are applied per curve: each curve's pillars have their own scenario risk factors
-(`IR.USD.TSY.ZERO.*`, `IR.USD.SOFR.ZERO.*`), so a scenario moves `P` and `D` independently.
+(`IR.USD.TSY.ZERO.*`, `IR.USD.SOFR.ZERO.*`, `IR.EUR.ESTR.ZERO.*`, `IR.CAD.CORRA.ZERO.*`), so a scenario
+moves `P` and `D` independently. FX spots (`FX.EURUSD.SPOT`, `FX.USDCAD.SPOT`) are **relative** risk factors: the source quotes the move
+in percent (`RELATIVE/PCT`), and step 05 converts it to a decimal return (× 0.01).
 
 ## 2. Sensitivities and their conventions
 
 | | Definition | Basis |
 |---|---|---|
-| Engine delta | `(V(+1bp) − V(−1bp)) / 2` per pillar | curve pillars (= scenario risk factors) |
-| Engine gamma | `V(+1bp) − 2V + V(−1bp)` per bp² | curve pillars |
+| Engine delta | `(V(+1bp) − V(−1bp)) / 2` per pillar; FX spot: `(V(+1%) − V(−1%)) / 0.02` | curve pillars and FX spots (= scenario risk factors) |
+| Engine gamma | `V(+1bp) − 2V + V(−1bp)` per bp²; FX spot: `(V(+1%) − 2V + V(−1%)) / 0.01²` | curve pillars and FX spots |
 | FRTB GIRR delta (MAR21.19) | `(V(r_k + 0.0001) − V(r_k)) / 0.0001` | FRTB vertices 0.25Y…30Y of **one curve at a time** (triangular bump on the vertex grid); a two-curve FRN gets one set per curve |
+| FRTB FX delta (MAR21.24) | `(V(1.01 · S) − V(S)) / 0.01` | one per currency pair (`risk_class` FX, `bucket` = the non-USD currency: EUR for EURUSD, CAD for USDCAD; `vertex` SPOT). Measured on the pair as quoted |
 | FO DV01 | `−(V(+1bp) − V(−1bp)) / 2` (positive = loss) | FO buckets (FO names, mapped via Reference) |
 | FO gamma | diagonal key-rate gamma per bp² | FO buckets |
+| FO FX delta / gamma | per 1% spot move / per (1%)² | FO names `EURUSD.SPOT`, `USDCAD.SPOT` |
 
-Canonicalisation (`frtb.SENSITIVITY_CONVENTIONS`): FRTB × 1e-4, FO DV01 × −1, FO gamma × 1. An
-unknown `(source, type, unit)` combination fails data-quality checks rather than being guessed.
+Canonicalisation (`frtb.SENSITIVITY_CONVENTIONS`): FRTB GIRR × 1e-4, FO DV01 × −1, FO gamma × 1,
+FRTB FX delta × 1, FO FX delta × 100, FO FX gamma × 1e4. The canonical unit always follows the risk
+factor's canonical shock unit, so `PnL ≈ δ · x` holds for rates (per bp × bp) and FX (per unit ×
+decimal return) alike. An unknown `(source, type, unit)` combination fails data-quality checks
+rather than being guessed.
 
 **Reconciliation (step 06).** The FRTB feed is compared with engine vertex deltas (same basis, same forward
-bump). FO is compared with engine pillar deltas and gammas. Tolerance = max(USD 0.50 per bp,
-1% of the engine value). Small differences come from rounding and from forward vs central
+bump; FRTB FX deltas with an engine forward 1% bump). FO is compared with engine pillar deltas and
+gammas. Tolerance = max(USD 0.50 per canonical unit, 1% of the engine value). Small differences come from rounding and from forward vs central
 differences (about γ/2 per bp).
 
 ## 3. Risk-factor mapping
@@ -95,6 +133,7 @@ differences (about γ/2 per bp).
 * **Position → risk factors:** the pillars with a non-zero weight for any of the position's cash-flow times.
 * **Sensitivity risk factor → scenario risk factor:**
   * FRTB vertex `v` on curve `c` maps to the scenario risk factors of curve `c` with weights `W(scenario tenors, v)`. For example, a 15Y vertex would get 0.5 × 10Y + 0.5 × 20Y; 5Y maps one-to-one.
+  * FRTB FX delta on pair `p` maps one-to-one to `FX.p.SPOT` (rule `FX_SPOT_PAIR`).
   * FO names map through the governed `rf_name_mapping` table. An unmapped name stops the run.
 
 ## 4. The four PnL methods
@@ -144,6 +183,15 @@ curve, and the PnL is interpolated bilinearly (`interp2_with_flag`). Two reasons
   moves that falls on the nodes.
 
 Single-curve instruments keep the 1-D grid, so their results do not change.
+
+**FX spot axis (3-D grid).** A risk factor with `RELATIVE` shocks gets its own axis named
+`RELATIVE_SHIFT:<rf_id>` with relative nodes (`grid.relative_nodes`, −20%…+20%), and its coordinate
+is simply its own shock. An FX forward therefore has a 3-D grid, spot × EUR curve × USD curve
+(17 × 23 × 23 = 8,993 revaluations; spot × USD curve × CAD curve for USDCAD), interpolated trilinearly (`interpn_with_flag`: a weighted sum
+of the 8 corners of the cell). It contains the spot × rate cross term, which no ladder or diagonal
+Taylor sees: spot −10% with EUR −100bp gives −1,087,980 on POS-0009, against −1,081,558 for the sum
+of the two single moves. Grid sizes grow as `n^axes`, so three axes is the limit (`MAX_GRID_AXES`).
+
 * **First order is preserved:** `(Σδ) · u_s = Σ δ_i x_{s,i}`.
 * **Parallel convexity is exact:** it comes from the revaluations.
 * **Curve shape is compressed into one number.** That is visible on twist scenarios.
@@ -161,7 +209,10 @@ PnL_s ≈ Σ_i interp(L_i, x_{s,i})
 It captures each factor's own non-linearity exactly at the nodes. It misses interactions between
 factors (cross-gamma), so on large parallel moves it diverges like diagonal-gamma Taylor. The
 two-curve FRN shows this most clearly, because its main convexity is the SOFR × Treasury cross
-term, which no single-factor ladder sees.
+term, which no single-factor ladder sees. FX spot ladders use relative shifts
+(`ladder.relative_shifts`); for an FX forward the spot ladder is an exact straight line, so even a
++25% move beyond the last node is extrapolated exactly. For the USDCAD forward (convex in the spot)
+the 1% node spacing leaves a chord error of up to γ h² / 8 ≈ 196 USD between nodes.
 
 ## 5. Risk measures
 

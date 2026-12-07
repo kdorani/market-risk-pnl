@@ -13,14 +13,32 @@ GIRR_VERTICES: dict[str, float] = {
 GIRR_VERTEX_LABELS = list(GIRR_VERTICES)
 GIRR_VERTEX_TENORS = np.array(list(GIRR_VERTICES.values()))
 
+# FRTB FX delta: one "vertex" per currency pair (no term structure), MAR21.24
+FX_VERTEX = "SPOT"
+REPORTING_CURRENCY = "USD"
+
+
+def fx_bucket(pair: str, reporting_currency: str = REPORTING_CURRENCY) -> str:
+    """FRTB FX bucket of a pair: the currency that is not the reporting currency
+    (EURUSD -> EUR, USDCAD -> CAD)."""
+    base, quote = pair[:3], pair[3:]
+    return quote if base == reporting_currency else base
+
 # (source_system, sensitivity_type, unit) -> (canonical measure, multiplier)
-# Canonical: DELTA = dPV for +1bp (per bp); GAMMA = d2PV / d(bp)^2.
+# Canonical units follow the risk factor's canonical shock unit, so that PnL = delta x shock:
+#   rates (ABSOLUTE, bp):        DELTA = dPV per +1bp,             GAMMA = d2PV / d(bp)^2
+#   FX spot (RELATIVE, decimal): DELTA = dPV per unit relative move, GAMMA = d2PV / d(rel)^2
 SENSITIVITY_CONVENTIONS: dict[tuple[str, str, str], tuple[str, float]] = {
     # FRTB MAR21.19: s = (V(r + 0.0001) - V(r)) / 0.0001  -> per unit of rate
     ("FRTB", "GIRR_DELTA", "USD_PER_UNIT_RATE"): ("DELTA", 1e-4),
     # Front-office DV01 quoted as a positive number for a loss when rates rise 1bp
     ("FO", "DV01", "USD_PER_BP_LOSS_POSITIVE"): ("DELTA", -1.0),
     ("FO", "GAMMA", "USD_PER_BP2"): ("GAMMA", 1.0),
+    # FRTB MAR21.24: s = (V(1.01 FX) - V(FX)) / 0.01  -> per unit of relative move
+    ("FRTB", "FX_DELTA", "USD_PER_UNIT_RELATIVE"): ("DELTA", 1.0),
+    # Front-office FX delta quoted per 1% spot move, FX gamma per (1%)^2
+    ("FO", "FX_DELTA", "USD_PER_1PCT"): ("DELTA", 100.0),
+    ("FO", "FX_GAMMA", "USD_PER_1PCT2"): ("GAMMA", 1e4),
 }
 
 # Scenario shock units -> multiplier to canonical units (bp for rates, decimal for relative)
@@ -59,10 +77,13 @@ def rf_sort_key(rf_id: str) -> tuple[str, float]:
 
 def rf_short_labels(rf_ids: list[str]) -> dict[str, str]:
     """Readable column labels: just the tenor ('5Y') when all ids share one curve,
-    otherwise curve + tenor ('SOFR.5Y', 'TSY.5Y') so labels stay unique."""
+    otherwise curve + tenor ('SOFR.5Y', 'TSY.5Y') so labels stay unique; FX spot -> pair."""
     prefixes = {str(r).rpartition(".")[0] for r in rf_ids}
     out = {}
     for r in rf_ids:
         parts = str(r).split(".")
-        out[r] = parts[-1] if len(prefixes) == 1 or len(parts) < 3 else f"{parts[-3]}.{parts[-1]}"
+        if parts[0] == "FX" and len(parts) == 3:  # FX.EURUSD.SPOT -> EURUSD
+            out[r] = parts[1]
+        else:
+            out[r] = parts[-1] if len(prefixes) == 1 or len(parts) < 3 else f"{parts[-3]}.{parts[-1]}"
     return out

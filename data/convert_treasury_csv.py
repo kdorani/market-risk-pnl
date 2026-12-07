@@ -17,6 +17,11 @@ The USD SOFR curve gets the same daily change as Treasury at each tenor (a zero-
 because free daily SOFR swap-curve history is not published alongside the Treasury file. The
 SOFR/Treasury basis risk of the FRNs then only shows up in the STRESS_HYPO set (HYP_013);
 pass --no-sofr to write Treasury shocks only.
+
+Risk factors the Treasury file does not cover (the EUR ESTR curve and the EURUSD spot used by the
+FX forwards) keep their existing synthetic VAR_1D / SVAR_1D shocks, re-attached by scenario
+number (VAR_001 -> VAR_001, ...; wrapping around if the new window is longer), so every scenario
+still has a complete shock vector. Replace them with real ESTR / EURUSD history in the same way.
 """
 
 from __future__ import annotations
@@ -75,6 +80,20 @@ def to_long(changes: pd.DataFrame, scenario_set: str, prefix: str, name_prefix: 
     return pd.DataFrame(rows)
 
 
+def carry_other_risk_factors(old: pd.DataFrame, new: pd.DataFrame, scenario_set: str) -> pd.DataFrame:
+    """Existing shocks of risk factors not in the Treasury file (rf_id not IR.USD.*), re-keyed
+    onto the new scenarios by position: new scenario i takes old scenario ((i-1) mod n_old) + 1."""
+    other = old[(old["scenario_set"] == scenario_set) & ~old["rf_id"].str.startswith("IR.USD.")]
+    if other.empty:
+        return other
+    old_ids = sorted(other["scenario_id"].unique())
+    scen = new[["scenario_id", "scenario_date", "scenario_name"]].drop_duplicates("scenario_id")
+    scen = scen.assign(old_id=[old_ids[i % len(old_ids)] for i in range(len(scen))])
+    out = other.drop(columns=["scenario_date", "scenario_name"]).rename(columns={"scenario_id": "old_id"})
+    out = out.merge(scen, on="old_id").drop(columns="old_id")
+    return out.assign(business_date=new["business_date"].iloc[0])[new.columns]
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--csv", nargs="+", type=Path, required=True)
@@ -99,8 +118,10 @@ def main(argv: list[str] | None = None) -> None:
     shocks_path, sets_path = args.shocks_dir / "scenario_shocks.csv", args.shocks_dir / "scenario_sets.csv"
     old = pd.read_csv(shocks_path)
     keep = old[~old["scenario_set"].isin(["VAR_1D", "SVAR_1D"])].assign(business_date=bd)
-    new = pd.concat([to_long(var, "VAR_1D", "VAR", "UST_1D", bd, curves),
-                     to_long(svar, "SVAR_1D", "SVAR", "UST_STRESSED_1D", bd, curves), keep])
+    var_long = to_long(var, "VAR_1D", "VAR", "UST_1D", bd, curves)
+    svar_long = to_long(svar, "SVAR_1D", "SVAR", "UST_STRESSED_1D", bd, curves)
+    new = pd.concat([var_long, carry_other_risk_factors(old, var_long, "VAR_1D"),
+                     svar_long, carry_other_risk_factors(old, svar_long, "SVAR_1D"), keep])
     new.to_csv(shocks_path, index=False)
 
     sets = pd.read_csv(sets_path).assign(business_date=bd)

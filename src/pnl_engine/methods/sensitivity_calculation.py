@@ -5,6 +5,8 @@ weights that define the grid coordinate. Canonical conventions:
 
 * delta_per_bp  = dPV for a +1bp shift  (negative for a long bond)
 * gamma_per_bp2 = d2PV / d(bp)^2
+For FX spot risk factors (relative shocks) the same columns hold dPV per unit relative move
+and d2PV per (unit relative move)^2.
 """
 
 from __future__ import annotations
@@ -19,22 +21,40 @@ from ..products.base import Instrument
 def bumped_rf_sensitivities(
     instrument: Instrument, market: MarketState, rf_ids: list[str], bump_bp: float = 1.0
 ) -> pd.DataFrame:
-    """Central-difference delta and diagonal gamma for each scenario risk factor."""
+    """Central-difference delta and diagonal gamma for each scenario risk factor.
+
+    Rate risk factors are bumped by ``bump_bp`` (bp); FX spot risk factors (RELATIVE shocks) by
+    a 1% relative move. Results are always per canonical unit of the risk factor, so for an FX
+    spot ``delta_per_bp`` is dPV per unit relative move (= PnL of a +100% move if linear) and
+    ``gamma_per_bp2`` is d2PV / d(rel)^2; the column names keep the rates wording.
+    """
     n = len(rf_ids)
+    h = np.array([market.rf_bump_size(rf, bump_bp) for rf in rf_ids])
     rows = np.zeros((2 * n, n))
     for i in range(n):
-        rows[2 * i, i] = +bump_bp
-        rows[2 * i + 1, i] = -bump_bp
+        rows[2 * i, i] = +h[i]
+        rows[2 * i + 1, i] = -h[i]
     pv = instrument.revalue(market, ScenarioShocks(rf_ids, rows))
     base = instrument.present_value(market)
     up, down = pv[0::2], pv[1::2]
     return pd.DataFrame(
         {
             "rf_id": rf_ids,
-            "delta_per_bp": (up - down) / (2.0 * bump_bp),
-            "gamma_per_bp2": (up - 2.0 * base + down) / bump_bp**2,
+            "delta_per_bp": (up - down) / (2.0 * h),
+            "gamma_per_bp2": (up - 2.0 * base + down) / h**2,
         }
     )
+
+
+def frtb_fx_deltas(instrument, market: MarketState, bump_rel: float = 0.01) -> pd.DataFrame:
+    """FRTB FX delta (MAR21.24): forward 1% relative bump of each FX spot risk factor,
+    s = (V(1.01 FX) - V(FX)) / 0.01, i.e. per unit of relative move."""
+    fx_rfs = [rf for rf in instrument.risk_factor_ids(market) if market.is_relative_rf(rf)]
+    if not fx_rfs:
+        return pd.DataFrame(columns=["rf_id", "delta_per_unit"])
+    rows = np.vstack([np.zeros(len(fx_rfs)), np.eye(len(fx_rfs)) * bump_rel])
+    pv = instrument.revalue(market, ScenarioShocks(fx_rfs, rows))
+    return pd.DataFrame({"rf_id": fx_rfs, "delta_per_unit": (pv[1:] - pv[0]) / bump_rel})
 
 
 def frtb_vertex_deltas(

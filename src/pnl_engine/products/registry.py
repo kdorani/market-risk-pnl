@@ -10,6 +10,7 @@ import pandas as pd
 from .base import Instrument, PricerNotImplemented
 from .fixed_rate_bond import FixedRateBond
 from .floating_rate_bond import FloatingRateBond
+from .fx_forward import FxForward
 from .interest_rate_swap import InterestRateSwap
 
 
@@ -85,15 +86,32 @@ def _build_interest_rate_swap(row: Mapping) -> InterestRateSwap:
     )
 
 
+def _build_fx_forward(row: Mapping) -> FxForward:
+    return FxForward(
+        position_id=row["position_id"],
+        trade_id=row["trade_id"],
+        instrument_id=row["instrument_id"],
+        currency=row["currency"],
+        notional=float(row["notional"]),
+        currency_pair=row["currency_pair"],
+        base_currency=row["base_currency"],
+        quote_currency=row["quote_currency"],
+        forward_rate=float(row["forward_rate"]),
+        delivery_date=_as_date(row["delivery_date"]),
+        base_discount_curve_id=row["base_discount_curve_id"],
+        quote_discount_curve_id=row["quote_discount_curve_id"],
+    )
+
+
 IMPLEMENTED: dict[str, Callable[[Mapping], Instrument]] = {
     "FIXED_RATE_BOND": _build_fixed_rate_bond,
     "FLOATING_RATE_BOND": _build_floating_rate_bond,
     "INTEREST_RATE_SWAP": _build_interest_rate_swap,
+    "FX_FORWARD": _build_fx_forward,
 }
 
 # Product types the engine is designed for but whose pricers are not written yet.
 PLANNED = {
-    "FX_FORWARD": "two discount curves + FX spot, relative FX shocks",
     "EQUITY": "spot x quantity, relative equity shocks",
     "EQUITY_OPTION": "Black-Scholes, spot x vol grid, relative spot + absolute vol shocks",
 }

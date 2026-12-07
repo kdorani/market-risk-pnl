@@ -8,7 +8,7 @@ import pandas as pd
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
-from ..frtb import GIRR_VERTICES, SENSITIVITY_CONVENTIONS, SHOCK_UNIT_FACTORS
+from ..frtb import FX_VERTEX, GIRR_VERTICES, SENSITIVITY_CONVENTIONS, SHOCK_UNIT_FACTORS
 from ..products import SUPPORTED_PRODUCT_TYPES
 from ..schemas import SOURCE_TABLES
 from .context import RunContext
@@ -136,6 +136,43 @@ def run_quality_checks(ctx: RunContext, t: dict[str, DataFrame]) -> pd.DataFrame
     add(_anti_join("swap_terms", "index_has_fixings", "ERROR", swap_terms, fix,
                    [("float_index_id", "index_id")], ["instrument_id", "float_index_id"]))
 
+    # ---- FX forwards
+    fxf_terms, spots = t["fx_forward_terms"], t["fx_spot_rates"]
+    fxf = pos.filter(F.col("product_type") == "FX_FORWARD")
+    add(_anti_join("positions", "fx_forward_has_terms", "ERROR", fxf, fxf_terms,
+                   [("instrument_id", "instrument_id")], ["position_id", "instrument_id"]))
+    pos_fxf = fxf.alias("p").join(fxf_terms.alias("x"), "instrument_id")
+    add(_bad_rows("positions", "fx_forward_currency_in_pair", "ERROR", pos_fxf,
+                  (F.col("p.currency") != F.col("x.quote_currency")) & (F.col("p.currency") != F.col("x.base_currency")),
+                  ["position_id"]))
+    add(_bad_rows("fx_forward_terms", "pair_matches_currencies", "ERROR", fxf_terms,
+                  F.col("currency_pair") != F.concat("base_currency", "quote_currency"), ["instrument_id", "currency_pair"]))
+    add(_bad_rows("fx_forward_terms", "not_delivered", "ERROR", fxf_terms,
+                  F.col("delivery_date") <= F.lit(ctx.cfg.business_date), ["instrument_id", "delivery_date"]))
+    add(_bad_rows("fx_forward_terms", "forward_rate_positive", "ERROR", fxf_terms,
+                  F.col("forward_rate") <= 0, ["instrument_id", "forward_rate"]))
+    for col in ("base_discount_curve_id", "quote_discount_curve_id"):
+        add(_anti_join("fx_forward_terms", f"{col.replace('_id', '')}_exists", "ERROR", fxf_terms, t["yield_curves"],
+                       [(col, "curve_id")], ["instrument_id", col]))
+    curve_ccy = t["yield_curves"].select("curve_id", "currency").distinct()
+    for leg in ("base", "quote"):
+        fx_curve = fxf_terms.alias("x").join(curve_ccy.alias("c"),
+                                             F.col(f"x.{leg}_discount_curve_id") == F.col("c.curve_id"))
+        add(_bad_rows("fx_forward_terms", f"{leg}_curve_in_{leg}_currency", "ERROR", fx_curve,
+                      F.col("c.currency") != F.col(f"x.{leg}_currency"), ["instrument_id", f"{leg}_discount_curve_id"]))
+    add(_anti_join("fx_forward_terms", "spot_rate_exists", "ERROR", fxf_terms, spots,
+                   [("currency_pair", "currency_pair")], ["instrument_id", "currency_pair"]))
+    fx_rfs = t["risk_factors"].filter(F.col("rf_type") == "FX_SPOT")
+    add(_anti_join("fx_forward_terms", "spot_risk_factor_exists", "ERROR",
+                   fxf_terms.withColumn("_rf", F.concat(F.lit("FX."), "currency_pair", F.lit(".SPOT"))), fx_rfs,
+                   [("_rf", "rf_id")], ["instrument_id", "currency_pair"]))
+    add(_bad_rows("fx_spot_rates", "spot_rate_positive", "ERROR", spots,
+                  F.col("spot_rate") <= 0, ["currency_pair", "spot_rate"]))
+    fwd_vs_spot = fxf_terms.join(spots.select("currency_pair", "spot_rate"), "currency_pair")
+    add(_bad_rows("fx_forward_terms", "forward_within_20pct_of_spot", "WARN", fwd_vs_spot,
+                  F.abs(F.col("forward_rate") / F.col("spot_rate") - 1) > 0.2,
+                  ["instrument_id", "forward_rate", "spot_rate"]))
+
     add(_bad_rows("rate_fixings", "rate_in_range", "ERROR", fix,
                   (F.col("rate") < -0.05) | (F.col("rate") > 0.25), ["index_id", "fixing_date", "rate"]))
 
@@ -172,6 +209,10 @@ def run_quality_checks(ctx: RunContext, t: dict[str, DataFrame]) -> pd.DataFrame
     add(_bad_rows("scenario_shocks", "abs_shock_below_1000bp", "WARN", sh_rf,
                   (F.col("r.shock_type") == "ABSOLUTE") & (F.abs("shock_value") > 1000),
                   ["scenario_id", "rf_id", "shock_value"]))
+    add(_bad_rows("scenario_shocks", "rel_shock_below_50pct", "WARN", sh_rf,
+                  (F.col("r.shock_type") == "RELATIVE")
+                  & (F.abs(F.col("shock_value") * F.when(F.col("r.shock_unit") == "PCT", 0.01).otherwise(1.0)) > 0.5),
+                  ["scenario_id", "rf_id", "shock_value"]))
     n_rf = sh.groupBy("scenario_set").agg(F.countDistinct("rf_id").alias("n_rf"))
     per_scen = sh.groupBy("scenario_set", "scenario_id").agg(F.count("*").alias("n"))
     incomplete = per_scen.join(n_rf, "scenario_set").filter(F.col("n") != F.col("n_rf"))
@@ -194,7 +235,11 @@ def run_quality_checks(ctx: RunContext, t: dict[str, DataFrame]) -> pd.DataFrame
                   ~F.concat_ws("|", "source_system", "sensitivity_type", "unit").isin(conv_keys),
                   ["position_id", "vertex", "unit"]))
     add(_bad_rows("frtb_sensitivities", "girr_vertex_valid", "ERROR", frtb,
-                  ~_in_list("vertex", GIRR_VERTICES), ["position_id", "vertex"]))
+                  (F.col("risk_class") == "GIRR") & ~_in_list("vertex", GIRR_VERTICES), ["position_id", "vertex"]))
+    add(_bad_rows("frtb_sensitivities", "fx_vertex_is_spot", "ERROR", frtb,
+                  (F.col("risk_class") == "FX") & (F.col("vertex") != FX_VERTEX), ["position_id", "vertex"]))
+    add(_bad_rows("frtb_sensitivities", "risk_class_supported", "ERROR", frtb,
+                  ~_in_list("risk_class", ["GIRR", "FX"]), ["position_id", "risk_class"]))
     add(_anti_join("frtb_sensitivities", "position_exists", "ERROR", frtb, pos,
                    [("position_id", "position_id")], ["position_id"]))
     add(_bad_rows("fo_sensitivities", "unit_convention_known", "ERROR", fo,

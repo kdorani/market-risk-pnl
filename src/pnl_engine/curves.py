@@ -128,6 +128,33 @@ class MarketState:
     curve_node_rf: dict[str, tuple[list[str], np.ndarray]] = field(default_factory=dict)
     # Historical index fixings (reference data): index_id -> {fixing_date: rate (decimal)}
     fixings: dict[str, dict[date, float]] = field(default_factory=dict)
+    # FX spot rates (reference data): currency pair -> spot, e.g. "EURUSD" -> 1.16 (USD per 1 EUR)
+    fx_spots: dict[str, float] = field(default_factory=dict)
+    # Risk factors shocked in RELATIVE terms (FX spot): canonical shock = decimal return
+    relative_rfs: set[str] = field(default_factory=set)
+
+    def fx_spot(self, pair: str) -> float:
+        try:
+            return self.fx_spots[pair]
+        except KeyError as exc:
+            raise KeyError(f"FX spot {pair!r} not available in market state") from exc
+
+    @staticmethod
+    def fx_spot_rf(pair: str) -> str:
+        """Scenario risk factor of an FX spot rate: 'EURUSD' -> 'FX.EURUSD.SPOT'."""
+        return f"FX.{pair}.SPOT"
+
+    def is_relative_rf(self, rf_id: str) -> bool:
+        return rf_id in self.relative_rfs
+
+    def rf_bump_size(self, rf_id: str, bump_bp: float = 1.0) -> float:
+        """Bump used for engine sensitivities, in canonical units: 1bp for rates,
+        a 1% relative move (0.01) for FX spot."""
+        return 0.01 if self.is_relative_rf(rf_id) else bump_bp
+
+    def axis_of_rf(self, rf_id: str) -> str:
+        """Grid axis a risk factor belongs to: its curve for rates, itself for FX spot."""
+        return self.curve_of_rf(rf_id) or rf_id
 
     def curve(self, curve_id: str) -> ZeroCurve:
         try:

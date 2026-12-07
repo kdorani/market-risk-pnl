@@ -66,6 +66,12 @@ SOURCE_TABLES: list[SourceTable] = [
         ("float_day_count", S, False), ("business_day_convention", S, False), ("calendar_id", S, False),
         ("projection_curve_id", S, False), ("discount_curve_id", S, False),
     ), ("business_date", "instrument_id")),
+    SourceTable("fx_forward_terms", "POSITION_DATA", "fx_forward_terms", _schema(
+        ("business_date", DT, False), ("instrument_id", S, False), ("currency", S, False),
+        ("currency_pair", S, False), ("base_currency", S, False), ("quote_currency", S, False),
+        ("forward_rate", D, False), ("delivery_date", DT, False), ("settlement_type", S, True),
+        ("base_discount_curve_id", S, False), ("quote_discount_curve_id", S, False),
+    ), ("business_date", "instrument_id")),
     # ------------------------------------------------------------- sensitivities
     SourceTable("fo_sensitivities", "SENSITIVITIES_DATA", "fo_sensitivities", _schema(
         ("business_date", DT, False), ("position_id", S, False), ("trade_id", S, False),
@@ -109,6 +115,10 @@ SOURCE_TABLES: list[SourceTable] = [
         ("index_id", S, False), ("fixing_date", DT, False), ("rate", D, False),
         ("source", S, True),
     ), ("index_id", "fixing_date"), has_business_date=False),
+    SourceTable("fx_spot_rates", "REFERENCE", "fx_spot_rates", _schema(
+        ("business_date", DT, False), ("currency_pair", S, False), ("spot_rate", D, False),
+        ("source", S, True),
+    ), ("business_date", "currency_pair")),
     SourceTable("rf_name_mapping", "REFERENCE", "rf_name_mapping", _schema(
         ("source_system", S, False), ("source_risk_factor", S, False), ("rf_id", S, False),
         ("mapping_status", S, False), ("effective_from", DT, False),
