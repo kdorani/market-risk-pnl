@@ -96,6 +96,46 @@ def test_swaps_are_priced_and_grid_tracks_full_revaluation(run):
     assert len(grid) == 6 and (grid.var_rel_diff.abs() < 2e-3).all()
 
 
+def test_fx_forwards_three_dimensional_grid_and_fx_stresses(run):
+    val = run[0]["position_valuation"].set_index("position_id")
+    fx = val.loc[["POS-0009", "POS-0010"]]
+    assert (fx.status == "OK").all() and (fx.accrued_interest == 0).all()
+    assert fx.loc["POS-0009", "base_pv"] > 0  # bought EUR below today's market forward
+    assert (fx.par_rate > 1.158).all()  # EUR at a forward premium (USD rates > EUR rates)
+    cmp = run[0]["method_comparison"]
+    rows = cmp[cmp.node.isin(fx.index) & cmp.scenario_set.isin(["VAR_1D", "SVAR_1D"])].set_index(["node", "scenario_set", "method"])
+    grid = rows.xs("GRID", level="method")
+    assert (grid.var_rel_diff.abs() < 1e-5).all()
+    # spot x rate cross term: only the 3-D grid sees it, ladders and Taylor do not
+    assert (grid.mean_abs_diff * 20 < rows.xs("LADDER", level="method").mean_abs_diff).all()
+    stress = run[0]["stress_results"]
+    pos = stress[stress.level == "POSITION"].set_index(["node", "scenario_id"])["FULL_REVALUATION"]
+    assert pos.loc[("POS-0009", "HYP_014")] < -1_000_000 < 0 < pos.loc[("POS-0010", "HYP_014")]  # EURUSD -10%
+    assert abs(pos.loc[("POS-0001", "HYP_014")]) < 1e-6  # bonds have no FX risk
+    assert pos.loc[("POS-0009", "HYP_013")] > 0  # SOFR up: the USD amount paid at delivery is worth less
+    recon = run[0]["sensitivity_reconciliation"]
+    fx_recon = recon[recon.risk_factor.isin(["FX.EURUSD.SPOT", "FX|EUR|EURUSD|SPOT"])]
+    assert len(fx_recon) == 6 and (fx_recon.status == "PASS").all()
+
+
+def test_usdcad_forward_is_reported_in_usd_and_convex(run):
+    val = run[0]["position_valuation"].set_index("position_id")
+    assert val.loc["POS-0011", "status"] == "OK" and val.loc["POS-0011", "base_pv"] > 0
+    assert val.loc["POS-0011", "par_rate"] < 1.395  # USD at a forward discount to CAD
+    stress = run[0]["stress_results"]
+    pos = stress[stress.level == "POSITION"].set_index(["node", "scenario_id"])
+    hyp = pos.loc[("POS-0011", "HYP_017")]  # USDCAD +10%: short USD loses
+    assert -720_000 < hyp.FULL_REVALUATION < -700_000  # N K DF_CAD / S x (1 - 1/1.1)
+    # the PV is 1 / (1 + r) in the spot: second-order Taylor misses ~15k on a 10% move, the grid
+    # (10% is one of its nodes) and the spot ladder are exact
+    assert abs(hyp.TAYLOR - hyp.FULL_REVALUATION) > 10_000
+    assert abs(hyp.GRID - hyp.FULL_REVALUATION) < 1 and abs(hyp.LADDER - hyp.FULL_REVALUATION) < 1
+    recon = run[0]["sensitivity_reconciliation"]
+    cad = recon[(recon.position_id == "POS-0011") & recon.risk_factor.str.contains("USDCAD")]
+    assert len(cad) == 3 and (cad.status == "PASS").all()
+    assert "FX|CAD|USDCAD|SPOT" in set(cad.risk_factor)  # FRTB bucket = the non-USD currency
+
+
 def test_portfolio_var_is_diversified(run):
     risk = run[0]["risk_measures"]
     fr = risk[(risk.method == "FULL_REVALUATION") & (risk.scenario_set == "VAR_1D")]

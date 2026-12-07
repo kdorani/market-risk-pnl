@@ -52,7 +52,12 @@ def build_market_state(staged: dict[str, DataFrame], business_date) -> tuple[Mar
         fx["fixing_date"] = pd.to_datetime(fx["fixing_date"]).dt.date  # works for Spark dates and CSV strings
         for idx, g in fx.groupby("index_id"):
             fixings[idx] = dict(zip(g["fixing_date"], g["rate"].astype(float), strict=True))
-    market = MarketState(business_date, curves, calendars, node_rf, fixings)
+    fx_spots: dict = {}
+    if "fx_spot_rates" in staged:  # optional, so callers without FX products need not provide it
+        spots = staged["fx_spot_rates"].toPandas()
+        fx_spots = dict(zip(spots["currency_pair"], spots["spot_rate"].astype(float), strict=True))
+    relative_rfs = set(rf.loc[rf["shock_type"] == "RELATIVE", "rf_id"])  # FX spot: shocked in % terms
+    market = MarketState(business_date, curves, calendars, node_rf, fixings, fx_spots, relative_rfs)
     return market, pd.DataFrame(rows)
 
 

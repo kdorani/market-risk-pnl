@@ -8,10 +8,11 @@ All files are **synthetic**, generated deterministically by `data/generate_sampl
 
 | File | Rows | Key | Content |
 |---|---|---|---|
-| `positions.csv` | 8 | business_date, position_id | One row per trade: book, desk, product type, instrument, currency, **signed notional** (bonds: + long / − short; swaps: + receive fixed / − pay fixed) |
+| `positions.csv` | 11 | business_date, position_id | One row per trade: book, desk, product type, instrument, currency, **signed notional** (bonds: + long / − short; swaps: + receive fixed / − pay fixed; FX forwards: base-currency amount, + buy / − sell) |
 | `bond_terms.csv` | 3 | business_date, instrument_id | Static fixed-rate bond terms: issue and maturity dates, coupon, frequency, day count, business-day convention, calendar, discount curve |
 | `frn_terms.csv` | 2 | business_date, instrument_id | Static FRN terms: issue and maturity dates, index, spread (bp), reset frequency, fixing lag (business days), day count, business-day convention, calendar, **projection curve** and **discount curve** |
 | `swap_terms.csv` | 3 | business_date, instrument_id | Swap terms (one row per swap trade): effective and maturity dates, fixed rate, fixed frequency and day count, floating index, spread, reset frequency, fixing lag, floating day count, business-day convention, calendar, projection and discount curve |
+| `fx_forward_terms.csv` | 3 | business_date, instrument_id | FX forward terms (one row per trade): currency pair, base and quote currency, contract forward rate (quote per 1 base), delivery date, settlement type, base-currency and quote-currency discount curves. `currency` = the PV currency, which must be the base or the quote currency (USD in all three) |
 
 Fixed-rate bonds:
 
@@ -45,20 +46,34 @@ USD_SOFR; no notional exchange):
 POS-0006 is seasoned (its current floating coupon was fixed on 2026-09-11), POS-0007's current
 coupon was fixed on 2026-11-18, and POS-0008 is forward-starting: no fixing and no accrued yet.
 
+FX forwards (deliverable; each currency discounted on its OIS curve: EUR_ESTR, USD_SOFR, CAD_CORRA; desk
+G10_FX; the notional is in the pair's **base** currency):
+
+| position | instrument | notional | direction | contract rate | delivery | trade date | book |
+|---|---|---|---|---|---|---|---|
+| POS-0009 | DEMO-FXF-BUY-EURUSD-20270616 | +10,000,000 EUR | buy EUR / sell USD | 1.1650 | 2027-06-16 | 2026-09-14 | FX_BOOK_E |
+| POS-0010 | DEMO-FXF-SELL-EURUSD-20271124 | −6,000,000 EUR | sell EUR / buy USD | 1.1795 | 2027-11-24 | 2026-11-20 | FX_BOOK_E |
+| POS-0011 | DEMO-FXF-SELL-USDCAD-20270915 | −8,000,000 USD | sell USD / buy CAD | 1.3890 | 2027-09-15 | 2026-10-05 | FX_BOOK_F |
+
+POS-0009 was struck below today's market forward (1.1705), so it is worth about +53k; POS-0010 was
+traded four days ago close to the market forward (1.1789) and is worth about +3k. POS-0011 sold USD at
+1.3890, above today's USDCAD forward (1.3785), and is worth about +82k CAD = +59k USD. Its PV is priced in
+CAD and converted to USD at the spot.
+
 ## Sensitivities data (`data/source/sensitivities_data/`)
 
 | File | Rows | Key | Content |
 |---|---|---|---|
-| `frtb_sensitivities.csv` | 47 | business_date, position_id, risk_class, risk_type, bucket, risk_factor, vertex | FRTB SA **GIRR delta** per curve (`risk_factor` = `USD_TSY` or `USD_SOFR`) and FRTB vertex (MAR21.8 vertices; MAR21.19 definition: forward 1bp bump of that curve only ÷ 0.0001, so **USD per unit of rate**). Only non-zero vertices are sent. POS-0005 has one set per curve; the swaps only have SOFR rows |
-| `fo_sensitivities.csv` | 110 | business_date, position_id, risk_factor_name, sensitivity_type | Front-office **DV01** (USD/bp, positive = loss) and **GAMMA** (USD/bp²) per curve bucket, under FO risk-factor names such as `USD.TSY.ZERO.5Y` and `USD.SOFR.ZERO.2Y`. **POS-0002 / 1Y DV01 is deliberately 3% stale** so the reconciliation has a break to find |
+| `frtb_sensitivities.csv` | 60 | business_date, position_id, risk_class, risk_type, bucket, risk_factor, vertex | FRTB SA **GIRR delta** per curve (`risk_factor` = `USD_TSY`, `USD_SOFR`, `EUR_ESTR` or `CAD_CORRA`, `bucket` = the curve's currency) and FRTB vertex (MAR21.8 vertices; MAR21.19 definition: forward 1bp bump of that curve only ÷ 0.0001, so **USD per unit of rate**). Only non-zero vertices are sent. POS-0005 and the FX forwards have one set per curve; the swaps only have SOFR rows. **FX delta** for the FX forwards: `risk_class` FX, `bucket` EUR or CAD (the non-USD currency), `risk_factor` EURUSD or USDCAD, `vertex` SPOT, MAR21.24 definition (forward 1% bump ÷ 0.01, so **USD per unit relative move**) |
+| `fo_sensitivities.csv` | 136 | business_date, position_id, risk_factor_name, sensitivity_type | Front-office **DV01** (USD/bp, positive = loss) and **GAMMA** (USD/bp²) per curve bucket, under FO risk-factor names such as `USD.TSY.ZERO.5Y`, `USD.SOFR.ZERO.2Y`, `EUR.ESTR.ZERO.6M` and `CAD.CORRA.ZERO.1Y`; for the FX forwards also **FX_DELTA** (USD per 1% spot move) and **FX_GAMMA** (USD per (1%)²) on `EURUSD.SPOT` / `USDCAD.SPOT` (FX gamma is zero for EURUSD, +1,564 for POS-0011). **POS-0002 / 1Y DV01 is deliberately 3% stale** so the reconciliation has a break to find |
 
 ## Shocks data (`data/source/shocks_data/`)
 
 | File | Rows | Key | Content |
 |---|---|---|---|
-| `risk_factors.csv` | 22 | rf_id | Scenario risk factors `IR.USD.TSY.ZERO.{1M…30Y}` and `IR.USD.SOFR.ZERO.{1M…30Y}` with shock type (ABSOLUTE) and unit (BP) |
+| `risk_factors.csv` | 46 | rf_id | Scenario risk factors `IR.USD.TSY.ZERO.{1M…30Y}`, `IR.USD.SOFR.ZERO.{1M…30Y}`, `IR.EUR.ESTR.ZERO.{1M…30Y}` and `IR.CAD.CORRA.ZERO.{1M…30Y}` (shock type ABSOLUTE, unit BP), and `FX.EURUSD.SPOT`, `FX.USDCAD.SPOT` (risk class FX, type FX_SPOT, shock type **RELATIVE**, unit **PCT**; no curve or tenor) |
 | `scenario_sets.csv` | 3 | business_date, scenario_set | Set metadata: window, horizon, number of scenarios, data origin |
-| `scenario_shocks.csv` | 11,506 | business_date, scenario_set, scenario_id, rf_id | Long format, one row per scenario × risk factor (523 × 22) |
+| `scenario_shocks.csv` | 24,242 | business_date, scenario_set, scenario_id, rf_id | Long format, one row per scenario × risk factor (527 × 46). FX rows are % moves (−1.5 = −1.5%) |
 
 The scenario sets:
 
@@ -71,20 +86,32 @@ The scenario sets:
 * **SOFR shocks** (both historical sets) = Treasury shock + a SOFR/Treasury basis move: a common
   basis factor (about 0.8bp a day, 2bp in the stressed window) plus small tenor noise. The basis
   comes from its own random stream, so the Treasury shocks are the same as in release 0.2.
-* **STRESS_HYPO:** 13 hypothetical shocks:
-  * parallel ±10/25/15/30, ±100 and +200bp (both curves)
+* **EUR ESTR and EURUSD shocks** (both historical sets) come from a third random stream, so every
+  USD shock is the same as in release 0.4. EUR rates = 0.35 × (0.45 in the stressed window) the
+  Treasury move plus their own level/slope/curvature moves (about 3–4bp a day, 6–7bp stressed).
+  EURUSD moves about 0.4% a day (0.7% stressed, with jumps of −1.9%, +2.4% and −1.6%) and falls a
+  little when US 2Y yields rise.
+* **CAD CORRA and USDCAD shocks** come from a fourth stream. CAD rates = 0.6 × the Treasury move plus
+  their own moves (about 4bp a day, 7bp stressed). USDCAD moves about 0.28% a day (0.44% stressed), rises
+  with US 2Y yields and falls when EURUSD rises (correlation about −0.5: a broad USD move).
+* **STRESS_HYPO:** 17 hypothetical shocks:
+  * parallel ±10/25/15/30, ±100 and +200bp (all four curves, FX unchanged)
   * a +300bp shock beyond the grid on purpose
   * bear steepener, bull flattener, a 2s10s twist and a belly hump
   * HYP_013: SOFR +25bp with Treasury unchanged (pure basis stress)
+  * HYP_014: EURUSD −10%; HYP_015: EURUSD +25% (beyond the ±20% FX grid on purpose)
+  * HYP_016: EUR rates −50bp, USD unchanged
+  * HYP_017: USDCAD +10% (CAD weaker)
 
 ## Reference data (`data/source/reference/`)
 
 | File | Rows | Key | Content |
 |---|---|---|---|
-| `yield_curves.csv` | 22 | business_date, curve_id, tenor_label | `USD_TSY` and `USD_SOFR` continuously compounded zero curves, linear on zero rates |
+| `yield_curves.csv` | 44 | business_date, curve_id, tenor_label | `USD_TSY`, `USD_SOFR`, `EUR_ESTR` and `CAD_CORRA` continuously compounded zero curves, linear on zero rates |
+| `fx_spot_rates.csv` | 2 | business_date, currency_pair | FX spot per pair: EURUSD = 1.1580 USD per EUR, USDCAD = 1.3950 CAD per USD |
 | `holiday_calendars.csv` | 198 | calendar_id, holiday_date | `USNY`: US federal holidays 2020–2037, weekend-observed |
 | `rate_fixings.csv` | 122 | index_id, fixing_date | Published `USD_SOFR_3M` fixings, every USNY business day from 2026-06-01 to 2026-11-24. The FRNs' current coupons use the 2026-09-11 (POS-0004) and 2026-10-16 (POS-0005) fixings; the swaps use 2026-09-11 (POS-0006) and 2026-11-18 (POS-0007) |
-| `rf_name_mapping.csv` | 22 | source_system, source_risk_factor | Governed mapping from FO risk-factor names to engine `rf_id` |
+| `rf_name_mapping.csv` | 46 | source_system, source_risk_factor | Governed mapping from FO risk-factor names to engine `rf_id` (`EURUSD.SPOT` → `FX.EURUSD.SPOT`, `USDCAD.SPOT` → `FX.USDCAD.SPOT`) |
 
 ## Lineage columns added at ingestion
 

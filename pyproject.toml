@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "market-risk-pnl"
-version = "0.4.0"
+version = "0.5.0"
 description = "Educational market-risk projection engine: scenario PnL vectors (full revaluation, Taylor, grid, ladder) for bonds, FRNs and interest rate swaps, VaR and SVaR on PySpark"
 readme = "README.md"
 requires-python = ">=3.10"

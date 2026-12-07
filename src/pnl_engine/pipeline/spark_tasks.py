@@ -18,7 +18,7 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from ..curves import MarketState, ScenarioShocks
-from ..frtb import GIRR_VERTEX_LABELS, GIRR_VERTEX_TENORS
+from ..frtb import FX_VERTEX, GIRR_VERTEX_LABELS, GIRR_VERTEX_TENORS, fx_bucket
 from ..methods import (
     RevaluationGrid,
     RevaluationLadder,
@@ -26,6 +26,7 @@ from ..methods import (
     build_ladders,
     build_parallel_grid,
     bumped_rf_sensitivities,
+    frtb_fx_deltas,
     frtb_vertex_deltas,
     full_revaluation_pnl,
 )
@@ -46,10 +47,13 @@ CASHFLOW_SCHEMA = (
 )
 EXPOSURE_SCHEMA = "position_id string, rf_id string, delta_per_bp double, gamma_per_bp2 double"
 VERTEX_SCHEMA = "position_id string, sens_rf_key string, engine_delta_per_bp double"
+# node_bp / node2_bp / node3_bp: node of grid axis 1 / 2 / 3 (or the ladder shift), in the
+# axis' canonical unit: bp for PARALLEL_SHIFT_BP axes, decimal for RELATIVE_SHIFT (FX spot) axes
 REVAL_SCHEMA = (
     "position_id string, table_type string, axis string, rf_id string, node_bp double, "
-    "node2_bp double, value double"
+    "node2_bp double, node3_bp double, value double"
 )
+NODE_COLS = ["node_bp", "node2_bp", "node3_bp"]
 VECTOR_SCHEMA = (
     "position_id string, scenario_set string, scenario_id string, scenario_date string, "
     "method string, item string, value double"
@@ -58,7 +62,7 @@ VECTOR_SCHEMA = (
 
 # product type -> staged terms table holding its static data
 TERMS_TABLES = {"FIXED_RATE_BOND": "bond_terms", "FLOATING_RATE_BOND": "frn_terms",
-                "INTEREST_RATE_SWAP": "swap_terms"}
+                "INTEREST_RATE_SWAP": "swap_terms", "FX_FORWARD": "fx_forward_terms"}
 
 
 def instrument_frame(staged: dict[str, DataFrame]) -> DataFrame:
@@ -164,6 +168,14 @@ def vertex_fn(market: MarketState):
                             "sens_rf_key": [f"GIRR|{ccy}|{cid}|{x}" for x in v["vertex"]],
                             "engine_delta_per_bp": v["delta_per_bp"].to_numpy(),
                         }))
+                    fx = frtb_fx_deltas(inst, market)  # FX delta per unit relative move
+                    if len(fx):
+                        pairs = [rf.split(".")[1] for rf in fx["rf_id"]]  # FX.EURUSD.SPOT -> EURUSD
+                        frames.append(pd.DataFrame({
+                            "position_id": row["position_id"],
+                            "sens_rf_key": [f"FX|{fx_bucket(p)}|{p}|{FX_VERTEX}" for p in pairs],
+                            "engine_delta_per_bp": fx["delta_per_unit"].to_numpy(),
+                        }))
             yield pd.concat(frames) if frames else pd.DataFrame(
                 columns=["position_id", "sens_rf_key", "engine_delta_per_bp"])
 
@@ -171,7 +183,11 @@ def vertex_fn(market: MarketState):
 
 
 # --------------------------------------------------------------------------- grids & ladders
-def revaluation_tables_fn(market: MarketState, grid_nodes: list[float], ladder_shifts: list[float]):
+def revaluation_tables_fn(market: MarketState, grid_nodes: list[float], ladder_shifts: list[float],
+                          relative_grid_nodes: list[float] | None = None,
+                          relative_ladder_shifts: list[float] | None = None):
+    """Grids and ladders per position. Rate axes / ladders use the bp nodes; FX spot (relative)
+    axes / ladders use the relative nodes (decimal moves, e.g. -0.10 = -10%)."""
     def fn(batches):
         for pdf in batches:
             frames = []
@@ -181,29 +197,47 @@ def revaluation_tables_fn(market: MarketState, grid_nodes: list[float], ladder_s
                 pid = row["position_id"]
                 rf_ids = inst.risk_factor_ids(market)
                 sens = bumped_rf_sensitivities(inst, market, rf_ids)
-                rf_axes = [market.curve_of_rf(rf) for rf in rf_ids]  # one grid axis per curve
+                rf_axes = [market.axis_of_rf(rf) for rf in rf_ids]  # one grid axis per curve / FX spot
+                relative = {a for rf, a in zip(rf_ids, rf_axes, strict=True) if market.is_relative_rf(rf)}
                 grid = build_parallel_grid(inst, market, rf_ids, sens["delta_per_bp"].to_numpy(),
-                                           grid_nodes, rf_axes)
-                if grid.pnl.ndim == 1:
-                    node1, node2, values = grid.nodes, np.nan, grid.pnl
-                else:  # 2-D: one row per (axis-0 node, axis-1 node)
-                    node1 = np.repeat(grid.nodes, len(grid.nodes))
-                    node2 = np.tile(grid.nodes, len(grid.nodes))
-                    values = grid.pnl.ravel()
+                                           grid_nodes, rf_axes, relative, relative_grid_nodes)
+                n_axes = grid.pnl.ndim
+                # one row per grid point: node of axis k in NODE_COLS[k], NaN for unused axes
+                mesh = np.meshgrid(*[grid.nodes_of(k) for k in range(n_axes)], indexing="ij")
+                node_cols = {c: (mesh[k].ravel() if k < n_axes else np.nan) for k, c in enumerate(NODE_COLS)}
                 frames.append(pd.DataFrame({"position_id": pid, "table_type": "GRID_NODE", "axis": grid.axis,
-                                            "rf_id": None, "node_bp": node1, "node2_bp": node2, "value": values}))
+                                            "rf_id": None, **node_cols, "value": grid.pnl.ravel()}))
                 frames.append(pd.DataFrame({"position_id": pid, "table_type": "GRID_WEIGHT",
                                             "axis": grid.coord_axis or grid.axis,
-                                            "rf_id": grid.coord_rf_ids, "node_bp": np.nan, "node2_bp": np.nan,
+                                            "rf_id": grid.coord_rf_ids, **dict.fromkeys(NODE_COLS, np.nan),
                                             "value": grid.coord_weights}))
-                for lad in build_ladders(inst, market, rf_ids, ladder_shifts):
+                rf_shifts = {rf: relative_ladder_shifts for rf in rf_ids
+                             if market.is_relative_rf(rf) and relative_ladder_shifts}
+                for lad in build_ladders(inst, market, rf_ids, ladder_shifts, rf_shifts):
                     frames.append(pd.DataFrame({"position_id": pid, "table_type": "LADDER", "axis": "RF_SHIFT_BP",
                                                 "rf_id": lad.rf_id, "node_bp": lad.shifts, "node2_bp": np.nan,
-                                                "value": lad.pnl}))
+                                                "node3_bp": np.nan, "value": lad.pnl}))
             yield pd.concat(frames) if frames else pd.DataFrame(
-                columns=["position_id", "table_type", "axis", "rf_id", "node_bp", "node2_bp", "value"])
+                columns=["position_id", "table_type", "axis", "rf_id", *NODE_COLS, "value"])
 
     return fn
+
+
+def grid_from_rows(pid: str, nodes: pd.DataFrame, weights: pd.DataFrame) -> RevaluationGrid:
+    """Rebuild a RevaluationGrid from its GRID_NODE / GRID_WEIGHT table rows (any number of axes)."""
+    axis = nodes["axis"].iloc[0]
+    n_axes = len(axis.split("|"))
+    if n_axes == 1 and not axis.startswith("RELATIVE_SHIFT"):  # classic 1-D grid
+        nodes = nodes.sort_values("node_bp")
+        return RevaluationGrid(pid, axis, nodes["node_bp"].to_numpy(), nodes["value"].to_numpy(),
+                               weights["rf_id"].tolist(), weights["value"].to_numpy())
+    cols = NODE_COLS[:n_axes]
+    per_axis = [np.sort(nodes[c].unique()) for c in cols]
+    pnl = np.full(tuple(len(a) for a in per_axis), np.nan)
+    pnl[tuple(np.searchsorted(a, nodes[c].to_numpy()) for a, c in zip(per_axis, cols, strict=True))] = nodes["value"]
+    same = all(len(a) == len(per_axis[0]) and np.allclose(a, per_axis[0]) for a in per_axis)
+    return RevaluationGrid(pid, axis, per_axis[0], pnl, weights["rf_id"].tolist(), weights["value"].to_numpy(),
+                           weights["axis"].tolist(), None if same else per_axis)
 
 
 def apply_revaluation_tables_fn(shocks: ScenarioShocks, grid_policy: str, ladder_policy: str,
@@ -221,19 +255,7 @@ def apply_revaluation_tables_fn(shocks: ScenarioShocks, grid_policy: str, ladder
         pid = pdf["position_id"].iloc[0]
         frames = []
         if "GRID" in methods:
-            nodes = pdf[pdf.table_type == "GRID_NODE"]
-            weights = pdf[pdf.table_type == "GRID_WEIGHT"]
-            axis = nodes["axis"].iloc[0]
-            if "|" not in axis:  # 1-D grid
-                nodes = nodes.sort_values("node_bp")
-                grid = RevaluationGrid(pid, axis, nodes["node_bp"].to_numpy(), nodes["value"].to_numpy(),
-                                       weights["rf_id"].tolist(), weights["value"].to_numpy())
-            else:  # 2-D grid: rebuild the (n x n) PnL matrix
-                mat = nodes.pivot_table(index="node_bp", columns="node2_bp", values="value").sort_index()
-                mat = mat[sorted(mat.columns)]
-                grid = RevaluationGrid(pid, axis, mat.index.to_numpy(), mat.to_numpy(),
-                                       weights["rf_id"].tolist(), weights["value"].to_numpy(),
-                                       weights["axis"].tolist())
+            grid = grid_from_rows(pid, pdf[pdf.table_type == "GRID_NODE"], pdf[pdf.table_type == "GRID_WEIGHT"])
             pnl, coord, flag = grid.apply(shocks, grid_policy)
             frames += [long(pid, "GRID", "PNL", pnl), long(pid, "GRID", "EXTRAPOLATED", flag.astype(float))]
             if coord.ndim == 1:

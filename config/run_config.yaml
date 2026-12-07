@@ -10,10 +10,10 @@ paths:
 #   SENSITIVITIES_DATA: {type: jdbc, url: "jdbc:sqlserver://host:1433;databaseName=RISK", schema: dbo,
 #         user_env: SENS_DB_USER, password_env: SENS_DB_PASSWORD, driver: com.microsoft.sqlserver.jdbc.SQLServerDriver}
 sources:
-  POSITION_DATA:      {type: csv, path: data/source/position_data}       # positions, bond terms, FRN terms, swap terms
+  POSITION_DATA:      {type: csv, path: data/source/position_data}       # positions, bond / FRN / swap / FX forward terms
   SENSITIVITIES_DATA: {type: csv, path: data/source/sensitivities_data}  # FRTB SA + front-office sensitivities
   SHOCKS_DATA:        {type: csv, path: data/source/shocks_data}         # risk factors, scenario sets, shocks
-  REFERENCE:          {type: csv, path: data/source/reference}           # curves, holidays, rate fixings, RF name mapping
+  REFERENCE:          {type: csv, path: data/source/reference}           # curves, FX spots, holidays, rate fixings, RF name mapping
 
 spark:
   master: "local[*]"
@@ -31,10 +31,13 @@ taylor:
 grid:
   axis: PARALLEL_SHIFT_BP    # coordinate = DV01-weighted average shock, one axis per curve (2-D for two-curve FRNs, 1-D for bonds and swaps)
   nodes_bp: [-250, -200, -150, -100, -75, -50, -40, -30, -20, -10, -5, 0, 5, 10, 20, 30, 40, 50, 75, 100, 150, 200, 250]
+  # FX spot axis (RELATIVE_SHIFT, decimal moves): FX forwards get a 3-D grid spot x base curve x quote curve
+  relative_nodes: [-0.20, -0.15, -0.10, -0.07, -0.05, -0.03, -0.02, -0.01, 0.0, 0.01, 0.02, 0.03, 0.05, 0.07, 0.10, 0.15, 0.20]
   extrapolation: LINEAR_FLAG # LINEAR_FLAG | FLAT_FLAG | ERROR
 
 ladder:
   shifts_bp: [-250, -200, -150, -100, -75, -50, -40, -30, -20, -10, -5, 0, 5, 10, 20, 30, 40, 50, 75, 100, 150, 200, 250]
+  relative_shifts: [-0.20, -0.15, -0.10, -0.07, -0.05, -0.03, -0.02, -0.01, 0.0, 0.01, 0.02, 0.03, 0.05, 0.07, 0.10, 0.15, 0.20]  # FX spot ladders
   extrapolation: LINEAR_FLAG
 
 risk_measures:
@@ -47,7 +50,7 @@ risk_measures:
 
 reconciliation:
   rel_tolerance: 0.01         # 1% of engine value ...
-  abs_tolerance: 0.50         # ... or USD 0.50 per bp, whichever is larger
+  abs_tolerance: 0.50         # ... or USD 0.50 per bp (per unit relative move for FX), whichever is larger
 
 reporting:
   explain_position: POS-0001
