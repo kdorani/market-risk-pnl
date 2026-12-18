@@ -101,15 +101,17 @@ class FxForward(Instrument):
     def _pv(self, market: MarketState, spot_return: np.ndarray, base_shift_bp: np.ndarray,
             quote_shift_bp: np.ndarray) -> np.ndarray:
         """PV in the position currency for vectors of (relative spot move, base-curve shift at T,
-        quote-curve shift at T)."""
+        quote-curve shift at T).""" #([0], [])
         t = self.time_to_delivery(market)
         zb = market.curve(self.base_discount_curve_id).zero_rate(np.array([t]))[0]
         zq = market.curve(self.quote_discount_curve_id).zero_rate(np.array([t]))[0]
         spot = market.fx_spot(self.currency_pair) * (1.0 + np.asarray(spot_return, float))
         df_base = np.exp(-(zb + np.asarray(base_shift_bp, float) * BP) * t)
         df_quote = np.exp(-(zq + np.asarray(quote_shift_bp, float) * BP) * t)
-        pv_quote = self.notional * (spot * df_base - self.forward_rate * df_quote)
+        pv_quote = self.notional * (spot * df_base - self.forward_rate * df_quote) #pv for each scenario
         return pv_quote / spot if self.reports_in_base else pv_quote
+        # return shape: (n_scenario, ): pv for each scenario
+        # _pv(market, [0], [0], [0]) is present value
 
     def _shift_at_t(self, market: MarketState, curve_id: str, node_shocks_bp: np.ndarray) -> np.ndarray:
         """Curve node shocks (n_scen, n_nodes) -> shift at the delivery time (n_scen,)."""
@@ -137,9 +139,12 @@ class FxForward(Instrument):
         return float(self._pv(market, z, z, z)[0])
 
     def revalue(self, market: MarketState, shocks: ScenarioShocks) -> np.ndarray:
-        spot_return = shocks.matrix([self.spot_rf])[:, 0]  # canonical: decimal relative move
+        spot_return = shocks.matrix([self.spot_rf])[:, 0]  # canonical: decimal relative move # (2,):
+        # spot_return.shape: (n_scenarios, )
         base = self._shift_at_t(market, self.base_discount_curve_id,
-                                market.node_shock_matrix(self.base_discount_curve_id, shocks))
+                                market.node_shock_matrix(self.base_discount_curve_id, shocks))  # (2,)
+        # market.node_shock_matrix(self.base_discount_curve_id, shocks).shape: (n_scenarios, n_nodes)
+        # base.shape: (n_scenarios, )
         quote = self._shift_at_t(market, self.quote_discount_curve_id,
                                  market.node_shock_matrix(self.quote_discount_curve_id, shocks))
         return self._pv(market, spot_return, base, quote)
@@ -150,7 +155,7 @@ class FxForward(Instrument):
         t = np.array([self.time_to_delivery(market)])
         for curve_id in self.curve_ids():
             curve = market.curve(curve_id)
-            node_used = linear_interp_weights(curve.tenors, t)[:, 0] > 0
+            node_used = linear_interp_weights(curve.tenors, t)[:, 0] > 0 # mask [False True True False ...]
             rf_ids, weights = market.curve_node_rf[curve_id]
             rf_used = (weights[node_used] != 0).any(axis=0)
             out += [rf for rf, used in zip(rf_ids, rf_used, strict=True) if used and rf not in out]
