@@ -136,6 +136,28 @@ def test_usdcad_forward_is_reported_in_usd_and_convex(run):
     assert "FX|CAD|USDCAD|SPOT" in set(cad.risk_factor)  # FRTB bucket = the non-USD currency
 
 
+def test_equities_priced_reconciled_and_cad_stock_has_cross_gamma(run):
+    val = run[0]["position_valuation"].set_index("position_id")
+    eq = val.loc[["POS-0012", "POS-0013", "POS-0014"]]
+    assert (eq.status == "OK").all()
+    assert eq.loc["POS-0012", "base_pv"] == pytest.approx(50_000 * 182.40)
+    assert eq.loc["POS-0013", "base_pv"] == pytest.approx(-60_000 * 74.15)  # short
+    assert eq.loc["POS-0014", "base_pv"] == pytest.approx(120_000 * 48.60 / 1.3950)  # CAD -> USD
+    recon = run[0]["sensitivity_reconciliation"]
+    r = recon[recon.position_id.isin(eq.index)]
+    assert len(r) == 12 and (r.status == "PASS").all()  # 8 FO (delta + gamma per RF) + 4 FRTB
+    assert "EQ|7|DEMO_ENERGY_CA|SPOT" in set(r.risk_factor)
+    stress = run[0]["stress_results"]
+    pos = stress[stress.level == "POSITION"].set_index(["node", "scenario_id"])
+    crash = pos.loc[("POS-0012", "HYP_018")]  # -30%: beyond the +-20% grid, but the stock is linear
+    assert crash.FULL_REVALUATION == pytest.approx(-0.30 * 50_000 * 182.40)
+    assert crash.GRID == pytest.approx(crash.FULL_REVALUATION) and crash.TAYLOR == pytest.approx(crash.FULL_REVALUATION)
+    joint = pos.loc[("POS-0014", "HYP_019")]  # stock -10%, USDCAD +5%: both on grid nodes
+    assert joint.GRID == pytest.approx(joint.FULL_REVALUATION, abs=1e-6)
+    assert abs(joint.TAYLOR - joint.FULL_REVALUATION) > 10_000  # diagonal Taylor misses the cross-gamma
+    assert abs(joint.LADDER - joint.FULL_REVALUATION) > 10_000
+
+
 def test_portfolio_var_is_diversified(run):
     risk = run[0]["risk_measures"]
     fr = risk[(risk.method == "FULL_REVALUATION") & (risk.scenario_set == "VAR_1D")]

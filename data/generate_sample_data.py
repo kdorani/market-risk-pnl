@@ -35,6 +35,7 @@ from pnl_engine.frtb import (  # noqa: E402
 )
 from pnl_engine.methods import (  # noqa: E402
     bumped_rf_sensitivities,
+    frtb_eq_deltas,
     frtb_fx_deltas,
     frtb_vertex_deltas,
 )
@@ -54,6 +55,19 @@ FX_RF = f"FX.{FX_PAIR}.SPOT"
 CAD_PAIR = "USDCAD"
 CAD_SPOT = 1.3950  # CAD per 1 USD on the business date (synthetic)
 CAD_RF = f"FX.{CAD_PAIR}.SPOT"
+# Equities (synthetic issuers): equity_id -> terms, today's price and return-model parameters
+#   (instrument, isin, issuer, price ccy, exchange, country, sector, FRTB bucket, fx pair, price,
+#    market beta, own daily vol % (VaR window), own daily vol % (stressed window), USDCAD loading)
+EQUITIES = {
+    "DEMO_TECH_US": ("DEMO-EQ-TECH-US", "DEMO00000101", "DEMO_TECH_CORP", "USD", "DEMO_US_EXCHANGE", "US",
+                     "TECHNOLOGY", "8", None, 182.40, 1.25, 1.20, 2.00, 0.0),
+    "DEMO_BANK_US": ("DEMO-EQ-BANK-US", "DEMO00000102", "DEMO_BANK_CORP", "USD", "DEMO_US_EXCHANGE", "US",
+                     "FINANCIALS", "8", None, 74.15, 1.05, 0.90, 1.60, 0.0),
+    # TSX-style energy stock in CAD: reported in USD through USDCAD; oil up -> stock up and CAD up
+    "DEMO_ENERGY_CA": ("DEMO-EQ-ENERGY-CA", "DEMO00000103", "DEMO_ENERGY_CORP", "CAD", "DEMO_CA_EXCHANGE", "CA",
+                       "ENERGY", "7", CAD_PAIR, 48.60, 0.80, 1.30, 2.20, -0.6),
+}
+EQ_RFS = {e: f"EQ.{e}.SPOT" for e in EQUITIES}
 # pair -> (spot, risk factor, currency of the risk factor's bucket, description)
 FX_SPOTS = {FX_PAIR: (FX_SPOT, FX_RF, "EUR", "EURUSD spot (USD per EUR), relative move in percent"),
             CAD_PAIR: (CAD_SPOT, CAD_RF, "CAD", "USDCAD spot (CAD per USD), relative move in percent")}
@@ -190,8 +204,25 @@ def cad_history(rng, tsy: np.ndarray, eurusd_pct: np.ndarray, n_days: int, cad_v
     return cad, np.round(fx, 4)
 
 
+def equity_history(rng, tsy: np.ndarray, usdcad_pct: np.ndarray, n_days: int, market_vol, rate_beta, df,
+                   own_vol_key: int, jumps=None) -> np.ndarray:
+    """Equity spot returns (%) for one window, one column per equity in EQUITIES.
+
+    One-factor model: return = beta x market + own move (+ a USDCAD loading for the CAD stock).
+    The market falls when US 10Y yields rise (rate_beta % per bp), as in 2022.
+    """
+    market = _student_t(rng, df, n_days) * market_vol - rate_beta * tsy[:, TENORS.index("10Y")]
+    for day, size in (jumps or {}).items():
+        market[day] += size
+    cols = []
+    for (_, _, _, _, _, _, _, _, _, _, beta, vol_var, vol_svar, fx_load) in EQUITIES.values():
+        own = _student_t(rng, df, n_days) * (vol_var, vol_svar)[own_vol_key]
+        cols.append(beta * market + own + fx_load * usdcad_pct)
+    return np.round(np.column_stack(cols), 4)
+
+
 # ---------------------------------------------------------------------------
-# Position data: positions, bond / FRN / swap / FX forward terms
+# Position data: positions, bond / FRN / swap / FX forward / equity terms
 # ---------------------------------------------------------------------------
 POSITIONS = [
     # position_id, trade_id, book, desk, product_type, instrument, notional, trade_date
@@ -209,6 +240,10 @@ POSITIONS = [
     ("POS-0010", "TRD-FXF-0010", "FX_BOOK_E", "G10_FX", "FX_FORWARD", "DEMO-FXF-SELL-EURUSD-20271124", -6_000_000, "2026-11-20"),
     # USDCAD: base currency is USD, so the notional is in USD (- = sell USD / buy CAD); PV reported in USD
     ("POS-0011", "TRD-FXF-0011", "FX_BOOK_F", "G10_FX", "FX_FORWARD", "DEMO-FXF-SELL-USDCAD-20270915", -8_000_000, "2026-10-05"),
+    # equities: notional = signed number of shares, + long / - short; PV reported in USD
+    ("POS-0012", "TRD-EQ-0012", "EQUITY_BOOK_G", "EQUITY_CASH", "EQUITY", "DEMO-EQ-TECH-US", 50_000, "2026-06-10"),
+    ("POS-0013", "TRD-EQ-0013", "EQUITY_BOOK_G", "EQUITY_CASH", "EQUITY", "DEMO-EQ-BANK-US", -60_000, "2026-10-21"),
+    ("POS-0014", "TRD-EQ-0014", "EQUITY_BOOK_G", "EQUITY_CASH", "EQUITY", "DEMO-EQ-ENERGY-CA", 120_000, "2026-08-04"),
 ]
 BOND_TERMS = [
     # instrument, isin, issuer, issue, maturity, coupon, freq
@@ -262,6 +297,7 @@ def main() -> None:
     rng_basis = np.random.default_rng(SEED + 1)  # separate stream: Treasury draws stay unchanged
     rng_fx = np.random.default_rng(SEED + 3)  # EUR curve + EURUSD spot: their own stream too
     rng_cad = np.random.default_rng(SEED + 4)  # CAD curve + USDCAD spot: and their own
+    rng_eq = np.random.default_rng(SEED + 5)  # equity spots: and their own
     bd = BUSINESS_DATE.isoformat()
     for sub in ("position_data", "sensitivities_data", "shocks_data", "reference"):
         (SRC / sub).mkdir(parents=True, exist_ok=True)
@@ -286,6 +322,8 @@ def main() -> None:
     pd.DataFrame(curve_rows).to_csv(SRC / "reference" / "yield_curves.csv", index=False)
     pd.DataFrame([{"business_date": bd, "currency_pair": pair, "spot_rate": spot, "source": "SYNTHETIC_DEMO"}
                   for pair, (spot, _, _, _) in FX_SPOTS.items()]).to_csv(SRC / "reference" / "fx_spot_rates.csv", index=False)
+    pd.DataFrame([{"business_date": bd, "equity_id": e, "price": v[9], "currency": v[3], "source": "SYNTHETIC_DEMO"}
+                  for e, v in EQUITIES.items()]).to_csv(SRC / "reference" / "equity_prices.csv", index=False)
     fixings = sofr_fixings(cal)
     pd.DataFrame(fixings).to_csv(SRC / "reference" / "rate_fixings.csv", index=False)
 
@@ -296,6 +334,8 @@ def main() -> None:
             for short, _, _, ccy in CURVES.values() for lab in TENORS
         ] + [{"source_system": "FO", "source_risk_factor": f"{pair}.SPOT", "rf_id": rf,
               "mapping_status": "ACTIVE", "effective_from": "2024-01-01"} for pair, (_, rf, _, _) in FX_SPOTS.items()]
+        + [{"source_system": "FO", "source_risk_factor": f"{e}.SPOT", "rf_id": rf,
+            "mapping_status": "ACTIVE", "effective_from": "2024-01-01"} for e, rf in EQ_RFS.items()]
     ).to_csv(SRC / "reference" / "rf_name_mapping.csv", index=False)
 
     # ---------------- Shocks data
@@ -308,6 +348,9 @@ def main() -> None:
         ] + [{"rf_id": rf, "risk_class": "FX", "rf_type": "FX_SPOT", "currency": ccy, "curve_id": None,
               "tenor_label": None, "tenor_years": None, "shock_type": "RELATIVE", "shock_unit": "PCT",
               "description": desc} for _, (_, rf, ccy, desc) in FX_SPOTS.items()]
+        + [{"rf_id": EQ_RFS[e], "risk_class": "EQ", "rf_type": "EQ_SPOT", "currency": v[3], "curve_id": None,
+            "tenor_label": None, "tenor_years": None, "shock_type": "RELATIVE", "shock_unit": "PCT",
+            "description": f"{v[2]} share price ({v[3]}), relative move in percent"} for e, v in EQUITIES.items()]
     ).to_csv(SRC / "shocks_data" / "risk_factors.csv", index=False)
 
     var_dates = cal.business_days(date(2025, 11, 1), BUSINESS_DATE)[-260:]
@@ -334,20 +377,27 @@ def main() -> None:
                                      0.25, 5.0)
     svar_cad, svar_cadfx = cad_history(rng_cad, svar_shocks, svar_fx, len(svar_dates), [7.0, 3.5, 2.0], 1.2,
                                        0.6, 0.40, 3.5)
+    # equity spots (% returns), from their own stream; linked to US 10Y yields and (CAD stock) USDCAD
+    var_eq = equity_history(rng_eq, var_shocks, var_cadfx, len(var_dates), 0.90, 0.03, 5.0, 0)
+    svar_eq = equity_history(rng_eq, svar_shocks, svar_cadfx, len(svar_dates), 1.50, 0.08, 3.5, 1,
+                             jumps={40: -4.0, 175: 5.5})
     zero, flat = np.zeros(len(TENORS)), np.ones(len(TENORS))
-    # rate stresses move all four curves (global rates move), FX unchanged
-    hypo = [(name, s, s, s, s, 0.0, 0.0) for name, s in hypothetical_shocks()]
+    no_eq, eq_flat = np.zeros(len(EQUITIES)), np.ones(len(EQUITIES))
+    # rate stresses move all four curves (global rates move), FX and equities unchanged
+    hypo = [(name, s, s, s, s, 0.0, 0.0, no_eq) for name, s in hypothetical_shocks()]
     hypo += [
-        ("SOFR_UP_25BP_TSY_UNCHANGED_BASIS", zero, 25.0 * flat, zero, zero, 0.0, 0.0),
-        ("EURUSD_DOWN_10PCT", zero, zero, zero, zero, -10.0, 0.0),
-        ("EURUSD_UP_25PCT_BEYOND_GRID", zero, zero, zero, zero, 25.0, 0.0),
-        ("EUR_DOWN_50BP_USD_UNCHANGED", zero, zero, -50.0 * flat, zero, 0.0, 0.0),
-        ("USDCAD_UP_10PCT_CAD_WEAKER", zero, zero, zero, zero, 0.0, 10.0),
+        ("SOFR_UP_25BP_TSY_UNCHANGED_BASIS", zero, 25.0 * flat, zero, zero, 0.0, 0.0, no_eq),
+        ("EURUSD_DOWN_10PCT", zero, zero, zero, zero, -10.0, 0.0, no_eq),
+        ("EURUSD_UP_25PCT_BEYOND_GRID", zero, zero, zero, zero, 25.0, 0.0, no_eq),
+        ("EUR_DOWN_50BP_USD_UNCHANGED", zero, zero, -50.0 * flat, zero, 0.0, 0.0, no_eq),
+        ("USDCAD_UP_10PCT_CAD_WEAKER", zero, zero, zero, zero, 0.0, 10.0, no_eq),
+        ("EQUITY_CRASH_DOWN_30PCT_BEYOND_GRID", zero, zero, zero, zero, 0.0, 0.0, -30.0 * eq_flat),
+        ("EQUITY_DOWN_10PCT_USDCAD_UP_5PCT", zero, zero, zero, zero, 0.0, 5.0, -10.0 * eq_flat),
     ]
 
     scen_rows = []
 
-    def add(set_id, scen_id, scen_date, name, tsy, sofr, eur, cad, fx_pct, cadfx_pct):
+    def add(set_id, scen_id, scen_date, name, tsy, sofr, eur, cad, fx_pct, cadfx_pct, eq_pct):
         for curve_short, ccy, shocks in (("TSY", "USD", tsy), ("SOFR", "USD", sofr), ("ESTR", "EUR", eur),
                                          ("CORRA", "CAD", cad)):
             for lab, s in zip(TENORS, shocks, strict=True):
@@ -356,16 +406,17 @@ def main() -> None:
                     "scenario_date": scen_date, "scenario_name": name, "rf_id": rf_id(lab, curve_short, ccy),
                     "shock_value": round(float(s), 4), "shock_unit": "BP",
                 })
-        for rf, value in ((FX_RF, fx_pct), (CAD_RF, cadfx_pct)):
+        for rf, value in ((FX_RF, fx_pct), (CAD_RF, cadfx_pct), *zip(EQ_RFS.values(), eq_pct, strict=True)):
             scen_rows.append({"business_date": bd, "scenario_set": set_id, "scenario_id": scen_id,
                               "scenario_date": scen_date, "scenario_name": name, "rf_id": rf,
                               "shock_value": round(float(value), 4), "shock_unit": "PCT"})
 
-    for i, row in enumerate(zip(var_dates, var_shocks, var_sofr, var_eur, var_cad, var_fx, var_cadfx, strict=True), start=1):
+    for i, row in enumerate(zip(var_dates, var_shocks, var_sofr, var_eur, var_cad, var_fx, var_cadfx, var_eq,
+                                strict=True), start=1):
         d = row[0]
         add("VAR_1D", f"VAR_{i:03d}", d.isoformat(), f"HIST_1D_{d.isoformat()}", *row[1:])
     for i, row in enumerate(zip(svar_dates, svar_shocks, svar_sofr, svar_eur, svar_cad, svar_fx, svar_cadfx,
-                                strict=True), start=1):
+                                svar_eq, strict=True), start=1):
         d = row[0]
         add("SVAR_1D", f"SVAR_{i:03d}", d.isoformat(), f"STRESSED_1D_{d.isoformat()}", *row[1:])
     for i, (name, *shocks) in enumerate(hypo, start=1):
@@ -379,7 +430,7 @@ def main() -> None:
         {"business_date": bd, "scenario_set": "SVAR_1D", "description": "1-day shocks from the stressed window (calibrated to resemble the 2022 rate-hike period)",
          "window_start": svar_dates[0].isoformat(), "window_end": svar_dates[-1].isoformat(),
          "horizon_days": 1, "n_scenarios": len(svar_dates), "data_origin": "SYNTHETIC"},
-        {"business_date": bd, "scenario_set": "STRESS_HYPO", "description": "Hypothetical parallel, curve-shape, basis and FX stresses",
+        {"business_date": bd, "scenario_set": "STRESS_HYPO", "description": "Hypothetical parallel, curve-shape, basis, FX and equity stresses",
          "window_start": "", "window_end": "", "horizon_days": 1, "n_scenarios": len(hypo),
          "data_origin": "SYNTHETIC"},
     ]).to_csv(SRC / "shocks_data" / "scenario_sets.csv", index=False)
@@ -426,6 +477,13 @@ def main() -> None:
         for i, pair, k, dd in FX_FORWARD_TERMS
     ])
     fxf_df.to_csv(SRC / "position_data" / "fx_forward_terms.csv", index=False)
+    eq_df = pd.DataFrame([
+        {"business_date": bd, "instrument_id": v[0], "equity_id": e, "isin": v[1], "issuer": v[2],
+         "price_currency": v[3], "exchange": v[4], "country": v[5], "sector": v[6], "market_cap": "LARGE",
+         "frtb_bucket": v[7], "fx_pair": v[8]}
+        for e, v in EQUITIES.items()
+    ])
+    eq_df.to_csv(SRC / "position_data" / "equity_terms.csv", index=False)
 
     # ---------------- Sensitivities computed with each source system's convention
     tenors_y = np.array([tenor_label_to_years(t) for t in TENORS])
@@ -435,20 +493,24 @@ def main() -> None:
         node_rf[cid] = ([rf_id(t, short, ccy) for t in TENORS], np.eye(len(TENORS)))
     fix_map = {INDEX_ID: {date.fromisoformat(f["fixing_date"]): f["rate"] for f in fixings}}
     market = MarketState(BUSINESS_DATE, curves, {CALENDAR_ID: cal}, node_rf, fix_map,
-                         {p: v[0] for p, v in FX_SPOTS.items()}, {v[1] for v in FX_SPOTS.values()})
+                         {p: v[0] for p, v in FX_SPOTS.items()},
+                         {v[1] for v in FX_SPOTS.values()} | set(EQ_RFS.values()),
+                         {e: v[9] for e, v in EQUITIES.items()})
     drop = ["business_date", "currency"]
     rows = pd.concat([
         pos_df[pos_df.product_type == "FIXED_RATE_BOND"].merge(terms_df.drop(columns=drop), on="instrument_id"),
         pos_df[pos_df.product_type == "FLOATING_RATE_BOND"].merge(frn_df.drop(columns=drop), on="instrument_id"),
         pos_df[pos_df.product_type == "INTEREST_RATE_SWAP"].merge(swap_df.drop(columns=drop), on="instrument_id"),
         pos_df[pos_df.product_type == "FX_FORWARD"].merge(fxf_df.drop(columns=drop), on="instrument_id"),
+        pos_df[pos_df.product_type == "EQUITY"].merge(eq_df.drop(columns="business_date"), on="instrument_id"),
     ], ignore_index=True)
 
     fo_rows, frtb_rows = [], []
     for row in rows.to_dict("records"):
         inst = build_instrument(row)
         model = {"FIXED_RATE_BOND": "FO_BOND_DCF_V3", "FLOATING_RATE_BOND": "FO_FRN_DUALCURVE_V2",
-                 "INTEREST_RATE_SWAP": "FO_IRS_OIS_V1", "FX_FORWARD": "FO_FXFWD_CIP_V1"}[row["product_type"]]
+                 "INTEREST_RATE_SWAP": "FO_IRS_OIS_V1", "FX_FORWARD": "FO_FXFWD_CIP_V1",
+                 "EQUITY": "FO_EQ_CASH_V1"}[row["product_type"]]
         sens = bumped_rf_sensitivities(inst, market, inst.risk_factor_ids(market))
         for s in sens.itertuples():
             fo_name = s.rf_id.split(".", 1)[1]  # IR.USD.TSY.ZERO.1Y -> USD.TSY.ZERO.1Y, FX.EURUSD.SPOT -> EURUSD.SPOT
@@ -458,6 +520,9 @@ def main() -> None:
             if s.rf_id.startswith("FX."):  # FO quotes FX delta per 1% spot move and gamma per (1%)^2
                 measures = (("FX_DELTA", round(s.delta_per_bp / 100.0, 2), "USD_PER_1PCT"),
                             ("FX_GAMMA", round(s.gamma_per_bp2 / 1e4, 6), "USD_PER_1PCT2"))
+            elif s.rf_id.startswith("EQ."):  # equity delta per 1% price move and gamma per (1%)^2
+                measures = (("EQ_DELTA", round(s.delta_per_bp / 100.0, 2), "USD_PER_1PCT"),
+                            ("EQ_GAMMA", round(s.gamma_per_bp2 / 1e4, 6), "USD_PER_1PCT2"))
             else:
                 measures = (("DV01", round(dv01, 2), "USD_PER_BP_LOSS_POSITIVE"),
                             ("GAMMA", round(s.gamma_per_bp2, 6), "USD_PER_BP2"))
@@ -487,6 +552,14 @@ def main() -> None:
                 "risk_class": "FX", "risk_type": "DELTA", "bucket": fx_bucket(pair), "risk_factor": pair,
                 "vertex": "SPOT", "sensitivity_type": "FX_DELTA",
                 "sensitivity_value": round(f.delta_per_unit, 2), "unit": "USD_PER_UNIT_RELATIVE",
+                "reporting_currency": "USD", "source_system": "FRTB",
+            })
+        for q in frtb_eq_deltas(inst, market).itertuples():  # FRTB equity delta: one per issuer
+            frtb_rows.append({
+                "business_date": bd, "trade_id": row["trade_id"], "position_id": row["position_id"],
+                "risk_class": "EQ", "risk_type": "DELTA", "bucket": str(row["frtb_bucket"]),
+                "risk_factor": q.rf_id.split(".")[1], "vertex": "SPOT", "sensitivity_type": "EQ_DELTA",
+                "sensitivity_value": round(q.delta_per_unit, 2), "unit": "USD_PER_UNIT_RELATIVE",
                 "reporting_currency": "USD", "source_system": "FRTB",
             })
     pd.DataFrame(fo_rows).to_csv(SRC / "sensitivities_data" / "fo_sensitivities.csv", index=False)

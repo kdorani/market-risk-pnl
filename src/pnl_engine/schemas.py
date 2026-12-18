@@ -72,6 +72,12 @@ SOURCE_TABLES: list[SourceTable] = [
         ("forward_rate", D, False), ("delivery_date", DT, False), ("settlement_type", S, True),
         ("base_discount_curve_id", S, False), ("quote_discount_curve_id", S, False),
     ), ("business_date", "instrument_id")),
+    SourceTable("equity_terms", "POSITION_DATA", "equity_terms", _schema(
+        ("business_date", DT, False), ("instrument_id", S, False), ("equity_id", S, False),
+        ("isin", S, True), ("issuer", S, True), ("price_currency", S, False), ("exchange", S, True),
+        ("country", S, True), ("sector", S, True), ("market_cap", S, True), ("frtb_bucket", S, False),
+        ("fx_pair", S, True),
+    ), ("business_date", "instrument_id")),
     # ------------------------------------------------------------- sensitivities
     SourceTable("fo_sensitivities", "SENSITIVITIES_DATA", "fo_sensitivities", _schema(
         ("business_date", DT, False), ("position_id", S, False), ("trade_id", S, False),
@@ -119,6 +125,10 @@ SOURCE_TABLES: list[SourceTable] = [
         ("business_date", DT, False), ("currency_pair", S, False), ("spot_rate", D, False),
         ("source", S, True),
     ), ("business_date", "currency_pair")),
+    SourceTable("equity_prices", "REFERENCE", "equity_prices", _schema(
+        ("business_date", DT, False), ("equity_id", S, False), ("price", D, False),
+        ("currency", S, False), ("source", S, True),
+    ), ("business_date", "equity_id")),
     SourceTable("rf_name_mapping", "REFERENCE", "rf_name_mapping", _schema(
         ("source_system", S, False), ("source_risk_factor", S, False), ("rf_id", S, False),
         ("mapping_status", S, False), ("effective_from", DT, False),

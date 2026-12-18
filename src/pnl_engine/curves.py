@@ -130,8 +130,21 @@ class MarketState:
     fixings: dict[str, dict[date, float]] = field(default_factory=dict)
     # FX spot rates (reference data): currency pair -> spot, e.g. "EURUSD" -> 1.16 (USD per 1 EUR)
     fx_spots: dict[str, float] = field(default_factory=dict)
-    # Risk factors shocked in RELATIVE terms (FX spot): canonical shock = decimal return
+    # Risk factors shocked in RELATIVE terms (FX and equity spots): canonical shock = decimal return
     relative_rfs: set[str] = field(default_factory=set)
+    # Equity spot prices (reference data): equity_id -> price in the equity's trading currency
+    equity_spots: dict[str, float] = field(default_factory=dict)
+
+    def equity_spot(self, equity_id: str) -> float:
+        try:
+            return self.equity_spots[equity_id]
+        except KeyError as exc:
+            raise KeyError(f"equity price {equity_id!r} not available in market state") from exc
+
+    @staticmethod
+    def equity_spot_rf(equity_id: str) -> str:
+        """Scenario risk factor of an equity spot price: 'DEMO_TECH_US' -> 'EQ.DEMO_TECH_US.SPOT'."""
+        return f"EQ.{equity_id}.SPOT"
 
     def fx_spot(self, pair: str) -> float:
         try:
@@ -149,11 +162,11 @@ class MarketState:
 
     def rf_bump_size(self, rf_id: str, bump_bp: float = 1.0) -> float:
         """Bump used for engine sensitivities, in canonical units: 1bp for rates,
-        a 1% relative move (0.01) for FX spot."""
+        a 1% relative move (0.01) for FX and equity spots."""
         return 0.01 if self.is_relative_rf(rf_id) else bump_bp
 
     def axis_of_rf(self, rf_id: str) -> str:
-        """Grid axis a risk factor belongs to: its curve for rates, itself for FX spot."""
+        """Grid axis a risk factor belongs to: its curve for rates, itself for FX / equity spots."""
         return self.curve_of_rf(rf_id) or rf_id
 
     def curve(self, curve_id: str) -> ZeroCurve:

@@ -15,6 +15,9 @@ GIRR_VERTEX_TENORS = np.array(list(GIRR_VERTICES.values()))
 
 # FRTB FX delta: one "vertex" per currency pair (no term structure), MAR21.24
 FX_VERTEX = "SPOT"
+# FRTB equity delta: one sensitivity per issuer's spot price, MAR21.25 (repo rates ignored)
+EQ_VERTEX = "SPOT"
+EQ_BUCKETS = [str(b) for b in range(1, 14)]  # MAR21.72: 1-11 by size/economy/sector, 12-13 indices
 REPORTING_CURRENCY = "USD"
 
 
@@ -27,7 +30,7 @@ def fx_bucket(pair: str, reporting_currency: str = REPORTING_CURRENCY) -> str:
 # (source_system, sensitivity_type, unit) -> (canonical measure, multiplier)
 # Canonical units follow the risk factor's canonical shock unit, so that PnL = delta x shock:
 #   rates (ABSOLUTE, bp):        DELTA = dPV per +1bp,             GAMMA = d2PV / d(bp)^2
-#   FX spot (RELATIVE, decimal): DELTA = dPV per unit relative move, GAMMA = d2PV / d(rel)^2
+#   FX / equity spot (RELATIVE, decimal): DELTA = dPV per unit relative move, GAMMA = d2PV / d(rel)^2
 SENSITIVITY_CONVENTIONS: dict[tuple[str, str, str], tuple[str, float]] = {
     # FRTB MAR21.19: s = (V(r + 0.0001) - V(r)) / 0.0001  -> per unit of rate
     ("FRTB", "GIRR_DELTA", "USD_PER_UNIT_RATE"): ("DELTA", 1e-4),
@@ -39,6 +42,11 @@ SENSITIVITY_CONVENTIONS: dict[tuple[str, str, str], tuple[str, float]] = {
     # Front-office FX delta quoted per 1% spot move, FX gamma per (1%)^2
     ("FO", "FX_DELTA", "USD_PER_1PCT"): ("DELTA", 100.0),
     ("FO", "FX_GAMMA", "USD_PER_1PCT2"): ("GAMMA", 1e4),
+    # FRTB MAR21.25: s = (V(1.01 EQ) - V(EQ)) / 0.01  -> per unit of relative move
+    ("FRTB", "EQ_DELTA", "USD_PER_UNIT_RELATIVE"): ("DELTA", 1.0),
+    # Front-office equity delta per 1% price move, equity gamma per (1%)^2
+    ("FO", "EQ_DELTA", "USD_PER_1PCT"): ("DELTA", 100.0),
+    ("FO", "EQ_GAMMA", "USD_PER_1PCT2"): ("GAMMA", 1e4),
 }
 
 # Scenario shock units -> multiplier to canonical units (bp for rates, decimal for relative)
@@ -77,12 +85,13 @@ def rf_sort_key(rf_id: str) -> tuple[str, float]:
 
 def rf_short_labels(rf_ids: list[str]) -> dict[str, str]:
     """Readable column labels: just the tenor ('5Y') when all ids share one curve,
-    otherwise curve + tenor ('SOFR.5Y', 'TSY.5Y') so labels stay unique; FX spot -> pair."""
+    otherwise curve + tenor ('SOFR.5Y', 'TSY.5Y') so labels stay unique; FX spot -> pair,
+    equity spot -> equity id."""
     prefixes = {str(r).rpartition(".")[0] for r in rf_ids}
     out = {}
     for r in rf_ids:
         parts = str(r).split(".")
-        if parts[0] == "FX" and len(parts) == 3:  # FX.EURUSD.SPOT -> EURUSD
+        if parts[0] in ("FX", "EQ") and len(parts) == 3:  # FX.EURUSD.SPOT -> EURUSD, EQ.X.SPOT -> X
             out[r] = parts[1]
         else:
             out[r] = parts[-1] if len(prefixes) == 1 or len(parts) < 3 else f"{parts[-3]}.{parts[-1]}"

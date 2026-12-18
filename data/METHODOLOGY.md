@@ -99,31 +99,48 @@ cancels and the rate risk is the EUR–USD differential at T. The only non-linea
 **cross term** with the base curve: `N S r (DF_b,s − DF_b)`. Simplifications: the spot lag (T+2)
 is ignored (both DFs are read from the business date) and no cross-currency basis is applied.
 
+**Equity (cash).** Q = signed number of shares (+ long, − short), S = share price in its trading
+currency (`equity_prices`), X = FX spot converting it to USD (only for a foreign stock).
+
+```
+V    = Q · S                               (stock trades in USD)
+V    = Q · S / X                           (pair quoted USD<ccy>, e.g. USDCAD for a CAD stock)
+V_s  = Q · S (1 + a_s) / (X (1 + b_s))     (a_s, b_s = relative equity and FX shocks, decimal)
+equity delta ∂V/∂a = V, equity gamma = 0
+FX delta ∂V/∂b ≈ −V,  FX gamma = +2V,  cross-gamma ∂²V/∂a∂b = −V   (CAD stock reported in USD)
+```
+
+A domestic stock is exactly linear in its price, so every method reproduces full revaluation. A
+foreign stock adds FX risk, FX gamma and an equity × FX cross-gamma. No feed carries the cross-gamma,
+so Taylor and the ladders miss it: a −10% price move with USDCAD +5% has a cross term of +19,908 on
+POS-0014. Dividends, repo / stock-borrow cost and corporate actions are ignored.
+
 Shocks are applied per curve: each curve's pillars have their own scenario risk factors
 (`IR.USD.TSY.ZERO.*`, `IR.USD.SOFR.ZERO.*`, `IR.EUR.ESTR.ZERO.*`, `IR.CAD.CORRA.ZERO.*`), so a scenario
-moves `P` and `D` independently. FX spots (`FX.EURUSD.SPOT`, `FX.USDCAD.SPOT`) are **relative** risk factors: the source quotes the move
+moves `P` and `D` independently. FX spots (`FX.EURUSD.SPOT`, `FX.USDCAD.SPOT`) and share prices (`EQ.<equity_id>.SPOT`) are **relative** risk factors: the source quotes the move
 in percent (`RELATIVE/PCT`), and step 05 converts it to a decimal return (× 0.01).
 
 ## 2. Sensitivities and their conventions
 
 | | Definition | Basis |
 |---|---|---|
-| Engine delta | `(V(+1bp) − V(−1bp)) / 2` per pillar; FX spot: `(V(+1%) − V(−1%)) / 0.02` | curve pillars and FX spots (= scenario risk factors) |
-| Engine gamma | `V(+1bp) − 2V + V(−1bp)` per bp²; FX spot: `(V(+1%) − 2V + V(−1%)) / 0.01²` | curve pillars and FX spots |
+| Engine delta | `(V(+1bp) − V(−1bp)) / 2` per pillar; FX / equity spot: `(V(+1%) − V(−1%)) / 0.02` | curve pillars, FX and equity spots (= scenario risk factors) |
+| Engine gamma | `V(+1bp) − 2V + V(−1bp)` per bp²; FX / equity spot: `(V(+1%) − 2V + V(−1%)) / 0.01²` | curve pillars, FX and equity spots |
 | FRTB GIRR delta (MAR21.19) | `(V(r_k + 0.0001) − V(r_k)) / 0.0001` | FRTB vertices 0.25Y…30Y of **one curve at a time** (triangular bump on the vertex grid); a two-curve FRN gets one set per curve |
 | FRTB FX delta (MAR21.24) | `(V(1.01 · S) − V(S)) / 0.01` | one per currency pair (`risk_class` FX, `bucket` = the non-USD currency: EUR for EURUSD, CAD for USDCAD; `vertex` SPOT). Measured on the pair as quoted |
+| FRTB equity delta (MAR21.25) | `(V(1.01 · S) − V(S)) / 0.01` | one per issuer (`risk_class` EQ, `bucket` = MAR21.72 bucket 1–13, `risk_factor` = equity_id, `vertex` SPOT); repo risk factors not produced |
 | FO DV01 | `−(V(+1bp) − V(−1bp)) / 2` (positive = loss) | FO buckets (FO names, mapped via Reference) |
 | FO gamma | diagonal key-rate gamma per bp² | FO buckets |
-| FO FX delta / gamma | per 1% spot move / per (1%)² | FO names `EURUSD.SPOT`, `USDCAD.SPOT` |
+| FO FX / equity delta and gamma | per 1% spot move / per (1%)² | FO names `EURUSD.SPOT`, `USDCAD.SPOT`, `<equity_id>.SPOT` |
 
 Canonicalisation (`frtb.SENSITIVITY_CONVENTIONS`): FRTB GIRR × 1e-4, FO DV01 × −1, FO gamma × 1,
-FRTB FX delta × 1, FO FX delta × 100, FO FX gamma × 1e4. The canonical unit always follows the risk
-factor's canonical shock unit, so `PnL ≈ δ · x` holds for rates (per bp × bp) and FX (per unit ×
+FRTB FX and equity delta × 1, FO FX and equity delta × 100, FO FX and equity gamma × 1e4. The canonical unit always follows the risk
+factor's canonical shock unit, so `PnL ≈ δ · x` holds for rates (per bp × bp) and spots (per unit ×
 decimal return) alike. An unknown `(source, type, unit)` combination fails data-quality checks
 rather than being guessed.
 
 **Reconciliation (step 06).** The FRTB feed is compared with engine vertex deltas (same basis, same forward
-bump; FRTB FX deltas with an engine forward 1% bump). FO is compared with engine pillar deltas and
+bump; FRTB FX and equity deltas with an engine forward 1% bump). FO is compared with engine pillar deltas and
 gammas. Tolerance = max(USD 0.50 per canonical unit, 1% of the engine value). Small differences come from rounding and from forward vs central
 differences (about γ/2 per bp).
 
@@ -134,6 +151,7 @@ differences (about γ/2 per bp).
 * **Sensitivity risk factor → scenario risk factor:**
   * FRTB vertex `v` on curve `c` maps to the scenario risk factors of curve `c` with weights `W(scenario tenors, v)`. For example, a 15Y vertex would get 0.5 × 10Y + 0.5 × 20Y; 5Y maps one-to-one.
   * FRTB FX delta on pair `p` maps one-to-one to `FX.p.SPOT` (rule `FX_SPOT_PAIR`).
+  * FRTB equity delta on issuer `e` maps one-to-one to `EQ.e.SPOT` (rule `EQ_SPOT_ISSUER`).
   * FO names map through the governed `rf_name_mapping` table. An unmapped name stops the run.
 
 ## 4. The four PnL methods
@@ -191,6 +209,9 @@ is simply its own shock. An FX forward therefore has a 3-D grid, spot × EUR cur
 of the 8 corners of the cell). It contains the spot × rate cross term, which no ladder or diagonal
 Taylor sees: spot −10% with EUR −100bp gives −1,087,980 on POS-0009, against −1,081,558 for the sum
 of the two single moves. Grid sizes grow as `n^axes`, so three axes is the limit (`MAX_GRID_AXES`).
+Equities use the same relative axes: a US stock has a 1-D grid on its price, the CAD stock a 2-D
+grid, price × USDCAD (17 × 17), interpolated bilinearly. Bilinear interpolation reproduces the
+equity × FX cross term exactly; what remains is the chord error of the curved USDCAD axis.
 
 * **First order is preserved:** `(Σδ) · u_s = Σ δ_i x_{s,i}`.
 * **Parallel convexity is exact:** it comes from the revaluations.
