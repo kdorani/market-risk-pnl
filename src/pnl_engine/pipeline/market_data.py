@@ -56,8 +56,12 @@ def build_market_state(staged: dict[str, DataFrame], business_date) -> tuple[Mar
     if "fx_spot_rates" in staged:  # optional, so callers without FX products need not provide it
         spots = staged["fx_spot_rates"].toPandas()
         fx_spots = dict(zip(spots["currency_pair"], spots["spot_rate"].astype(float), strict=True))
-    relative_rfs = set(rf.loc[rf["shock_type"] == "RELATIVE", "rf_id"])  # FX spot: shocked in % terms
-    market = MarketState(business_date, curves, calendars, node_rf, fixings, fx_spots, relative_rfs)
+    relative_rfs = set(rf.loc[rf["shock_type"] == "RELATIVE", "rf_id"])  # FX / equity spots: shocked in % terms
+    equity_spots: dict = {}
+    if "equity_prices" in staged:  # optional, like fx_spot_rates
+        eq = staged["equity_prices"].toPandas()
+        equity_spots = dict(zip(eq["equity_id"], eq["price"].astype(float), strict=True))
+    market = MarketState(business_date, curves, calendars, node_rf, fixings, fx_spots, relative_rfs, equity_spots)
     return market, pd.DataFrame(rows)
 
 

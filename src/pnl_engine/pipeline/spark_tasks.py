@@ -18,7 +18,7 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from ..curves import MarketState, ScenarioShocks
-from ..frtb import FX_VERTEX, GIRR_VERTEX_LABELS, GIRR_VERTEX_TENORS, fx_bucket
+from ..frtb import EQ_VERTEX, FX_VERTEX, GIRR_VERTEX_LABELS, GIRR_VERTEX_TENORS, fx_bucket
 from ..methods import (
     RevaluationGrid,
     RevaluationLadder,
@@ -26,6 +26,7 @@ from ..methods import (
     build_ladders,
     build_parallel_grid,
     bumped_rf_sensitivities,
+    frtb_eq_deltas,
     frtb_fx_deltas,
     frtb_vertex_deltas,
     full_revaluation_pnl,
@@ -62,7 +63,7 @@ VECTOR_SCHEMA = (
 
 # product type -> staged terms table holding its static data
 TERMS_TABLES = {"FIXED_RATE_BOND": "bond_terms", "FLOATING_RATE_BOND": "frn_terms",
-                "INTEREST_RATE_SWAP": "swap_terms", "FX_FORWARD": "fx_forward_terms"}
+                "INTEREST_RATE_SWAP": "swap_terms", "FX_FORWARD": "fx_forward_terms", "EQUITY": "equity_terms"}
 
 
 def instrument_frame(staged: dict[str, DataFrame]) -> DataFrame:
@@ -176,6 +177,15 @@ def vertex_fn(market: MarketState):
                             "sens_rf_key": [f"FX|{fx_bucket(p)}|{p}|{FX_VERTEX}" for p in pairs],
                             "engine_delta_per_bp": fx["delta_per_unit"].to_numpy(),
                         }))
+                    eq = frtb_eq_deltas(inst, market)  # equity delta per unit relative move
+                    if len(eq):
+                        bucket = getattr(inst, "frtb_bucket", None) or "NA"
+                        names = [rf.split(".")[1] for rf in eq["rf_id"]]  # EQ.DEMO_TECH_US.SPOT -> DEMO_TECH_US
+                        frames.append(pd.DataFrame({
+                            "position_id": row["position_id"],
+                            "sens_rf_key": [f"EQ|{bucket}|{n}|{EQ_VERTEX}" for n in names],
+                            "engine_delta_per_bp": eq["delta_per_unit"].to_numpy(),
+                        }))
             yield pd.concat(frames) if frames else pd.DataFrame(
                 columns=["position_id", "sens_rf_key", "engine_delta_per_bp"])
 
@@ -186,8 +196,8 @@ def vertex_fn(market: MarketState):
 def revaluation_tables_fn(market: MarketState, grid_nodes: list[float], ladder_shifts: list[float],
                           relative_grid_nodes: list[float] | None = None,
                           relative_ladder_shifts: list[float] | None = None):
-    """Grids and ladders per position. Rate axes / ladders use the bp nodes; FX spot (relative)
-    axes / ladders use the relative nodes (decimal moves, e.g. -0.10 = -10%)."""
+    """Grids and ladders per position. Rate axes / ladders use the bp nodes; FX and equity spot
+    (relative) axes / ladders use the relative nodes (decimal moves, e.g. -0.10 = -10%)."""
     def fn(batches):
         for pdf in batches:
             frames = []

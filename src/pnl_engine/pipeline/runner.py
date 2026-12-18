@@ -97,7 +97,8 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
                   "stg_positions": _pd(staged["positions"]),
                   "stg_bond_terms": _pd(staged["bond_terms"]),
                   **{f"stg_{t}": _pd(staged[t]) for t in ("frn_terms", "swap_terms", "fx_forward_terms",
-                                                          "fx_spot_rates") if t in staged}})
+                                                          "equity_terms", "fx_spot_rates", "equity_prices")
+                     if t in staged}})
 
         # ------------------------------------------------------------------ 02 data quality
         dq = run_quality_checks(ctx, staged)
@@ -146,14 +147,14 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
         sample = (scen.filter(F.col("scenario_set").isin("VAR_1D", "STRESS_HYPO")).toPandas()
                   .pivot_table(index=["scenario_set", "scenario_id", "scenario_name"], columns="rf_id",
                                values="shock_value_canonical").reset_index())
-        rf_cols = _tenor_sorted([c for c in sample.columns if str(c).startswith(("IR.", "FX."))])
+        rf_cols = _tenor_sorted([c for c in sample.columns if str(c).startswith(("IR.", "FX.", "EQ."))])
         labels = rf_short_labels(rf_cols)
         sample = sample.rename(columns=labels)
         tenor_order = [labels[c] for c in rf_cols]
         sample = pd.concat([sample[sample.scenario_set == "VAR_1D"].tail(8), sample[sample.scenario_set == "STRESS_HYPO"]])
         rep.step("05", "Scenario shocks in canonical units",
                  f"Scenario sets {n_by_set}. Rate shocks are absolute, in bp, on zero rates; FX spot "
-                 "shocks are relative, as a decimal return (-0.01 = EURUSD down 1%). "
+                 "and equity shocks are relative, as a decimal return (-0.01 = EURUSD or the stock down 1%). "
                  "Shown: per-factor statistics and a sample of the scenario matrix.",
                  {"scenario_statistics": scenario_statistics(scen),
                   "scenario_matrix_sample": sample[["scenario_set", "scenario_id", "scenario_name", *tenor_order]]},
@@ -170,7 +171,7 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
         rep.step("06", "Sensitivities: unit conversion and reconciliation",
                  "FRTB GIRR delta (per unit of rate, MAR21.19) and FO DV01 (positive = loss) are "
                  "converted to one convention: dPV per +1bp; FRTB FX delta (per unit relative move, "
-                 "MAR21.24) and FO FX delta (per 1%) to dPV per unit relative move. Each feed is then reconciled with the "
+                 "MAR21.24; equity delta, MAR21.25) and FO FX / equity delta (per 1%) to dPV per unit relative move. Each feed is then reconciled with the "
                  "engine's own bump-and-revalue numbers. A BREAK means the feed disagrees with the "
                  "engine by more than tolerance (one FO value is deliberately stale in the sample data).",
                  {"sensitivities_canonical": _pd(canon).sort_values(["position_id", "sens_source", "measure", "sens_rf_key"]),
@@ -191,7 +192,7 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
         weight_view = weight_view.set_index("rf_id").loc[_tenor_sorted(weight_view.rf_id.tolist())].reset_index()
         lad = reval_pdf[(reval_pdf.position_id == exp_pos) & (reval_pdf.table_type == "LADDER")]
         ladder_view = lad.pivot_table(index="node_bp", columns="rf_id", values="value").reset_index()
-        lad_rfs = _tenor_sorted([c for c in ladder_view.columns if str(c).startswith(("IR.", "FX."))])
+        lad_rfs = _tenor_sorted([c for c in ladder_view.columns if str(c).startswith(("IR.", "FX.", "EQ."))])
         ladder_view = ladder_view[["node_bp", *lad_rfs]].rename(columns=rf_short_labels(lad_rfs))
         rep.step("07", "Pre-computed revaluation tables (grid and ladders)",
                  "Computed once per day by full revaluation, then re-used for every scenario set. Grid: "

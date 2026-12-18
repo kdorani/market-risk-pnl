@@ -8,7 +8,14 @@ import pandas as pd
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
-from ..frtb import FX_VERTEX, GIRR_VERTICES, SENSITIVITY_CONVENTIONS, SHOCK_UNIT_FACTORS
+from ..frtb import (
+    EQ_BUCKETS,
+    EQ_VERTEX,
+    FX_VERTEX,
+    GIRR_VERTICES,
+    SENSITIVITY_CONVENTIONS,
+    SHOCK_UNIT_FACTORS,
+)
 from ..products import SUPPORTED_PRODUCT_TYPES
 from ..schemas import SOURCE_TABLES
 from .context import RunContext
@@ -173,6 +180,36 @@ def run_quality_checks(ctx: RunContext, t: dict[str, DataFrame]) -> pd.DataFrame
                   F.abs(F.col("forward_rate") / F.col("spot_rate") - 1) > 0.2,
                   ["instrument_id", "forward_rate", "spot_rate"]))
 
+    # ---- equities
+    eq_terms, eq_px = t["equity_terms"], t["equity_prices"]
+    eqp = pos.filter(F.col("product_type") == "EQUITY")
+    add(_anti_join("positions", "equity_has_terms", "ERROR", eqp, eq_terms,
+                   [("instrument_id", "instrument_id")], ["position_id", "instrument_id"]))
+    add(_anti_join("equity_terms", "equity_price_exists", "ERROR", eq_terms, eq_px,
+                   [("equity_id", "equity_id")], ["instrument_id", "equity_id"]))
+    px_ccy = eq_terms.alias("e").join(eq_px.alias("p"), "equity_id")
+    add(_bad_rows("equity_terms", "price_currency_matches_prices", "ERROR", px_ccy,
+                  F.col("e.price_currency") != F.col("p.currency"), ["instrument_id", "price_currency"]))
+    add(_bad_rows("equity_prices", "price_positive", "ERROR", eq_px, F.col("price") <= 0, ["equity_id", "price"]))
+    eq_rfs = t["risk_factors"].filter(F.col("rf_type") == "EQ_SPOT")
+    add(_anti_join("equity_terms", "spot_risk_factor_exists", "ERROR",
+                   eq_terms.withColumn("_rf", F.concat(F.lit("EQ."), "equity_id", F.lit(".SPOT"))), eq_rfs,
+                   [("_rf", "rf_id")], ["instrument_id", "equity_id"]))
+    add(_bad_rows("equity_terms", "frtb_bucket_valid", "ERROR", eq_terms,
+                  ~_in_list("frtb_bucket", EQ_BUCKETS), ["instrument_id", "frtb_bucket"]))
+    pos_eq = eqp.alias("p").join(eq_terms.alias("e"), "instrument_id")
+    needs_fx = F.col("p.currency") != F.col("e.price_currency")
+    add(_bad_rows("positions", "equity_fx_pair_converts_currency", "ERROR", pos_eq,
+                  needs_fx & ~F.coalesce(F.col("e.fx_pair"), F.lit("")).isin(
+                      F.concat("p.currency", "e.price_currency"), F.concat("e.price_currency", "p.currency")),
+                  ["position_id", "fx_pair"]))
+    fx_needed = eq_terms.filter(F.col("fx_pair").isNotNull())
+    add(_anti_join("equity_terms", "fx_spot_rate_exists", "ERROR", fx_needed, spots,
+                   [("fx_pair", "currency_pair")], ["instrument_id", "fx_pair"]))
+    add(_anti_join("equity_terms", "fx_risk_factor_exists", "ERROR",
+                   fx_needed.withColumn("_rf", F.concat(F.lit("FX."), "fx_pair", F.lit(".SPOT"))), fx_rfs,
+                   [("_rf", "rf_id")], ["instrument_id", "fx_pair"]))
+
     add(_bad_rows("rate_fixings", "rate_in_range", "ERROR", fix,
                   (F.col("rate") < -0.05) | (F.col("rate") > 0.25), ["index_id", "fixing_date", "rate"]))
 
@@ -238,8 +275,10 @@ def run_quality_checks(ctx: RunContext, t: dict[str, DataFrame]) -> pd.DataFrame
                   (F.col("risk_class") == "GIRR") & ~_in_list("vertex", GIRR_VERTICES), ["position_id", "vertex"]))
     add(_bad_rows("frtb_sensitivities", "fx_vertex_is_spot", "ERROR", frtb,
                   (F.col("risk_class") == "FX") & (F.col("vertex") != FX_VERTEX), ["position_id", "vertex"]))
+    add(_bad_rows("frtb_sensitivities", "eq_vertex_is_spot", "ERROR", frtb,
+                  (F.col("risk_class") == "EQ") & (F.col("vertex") != EQ_VERTEX), ["position_id", "vertex"]))
     add(_bad_rows("frtb_sensitivities", "risk_class_supported", "ERROR", frtb,
-                  ~_in_list("risk_class", ["GIRR", "FX"]), ["position_id", "risk_class"]))
+                  ~_in_list("risk_class", ["GIRR", "FX", "EQ"]), ["position_id", "risk_class"]))
     add(_anti_join("frtb_sensitivities", "position_exists", "ERROR", frtb, pos,
                    [("position_id", "position_id")], ["position_id"]))
     add(_bad_rows("fo_sensitivities", "unit_convention_known", "ERROR", fo,

@@ -8,6 +8,7 @@ from datetime import date, datetime
 import pandas as pd
 
 from .base import Instrument, PricerNotImplemented
+from .equity import Equity
 from .fixed_rate_bond import FixedRateBond
 from .floating_rate_bond import FloatingRateBond
 from .fx_forward import FxForward
@@ -103,16 +104,32 @@ def _build_fx_forward(row: Mapping) -> FxForward:
     )
 
 
+def _build_equity(row: Mapping) -> Equity:
+    fx_pair = row.get("fx_pair")
+    bucket = row.get("frtb_bucket")
+    return Equity(
+        position_id=row["position_id"],
+        trade_id=row["trade_id"],
+        instrument_id=row["instrument_id"],
+        currency=row["currency"],
+        notional=float(row["notional"]),
+        equity_id=row["equity_id"],
+        price_currency=row["price_currency"],
+        fx_pair=fx_pair if isinstance(fx_pair, str) and fx_pair else None,
+        frtb_bucket=None if bucket is None or (isinstance(bucket, float) and bucket != bucket) else str(bucket),
+    )
+
+
 IMPLEMENTED: dict[str, Callable[[Mapping], Instrument]] = {
     "FIXED_RATE_BOND": _build_fixed_rate_bond,
     "FLOATING_RATE_BOND": _build_floating_rate_bond,
     "INTEREST_RATE_SWAP": _build_interest_rate_swap,
     "FX_FORWARD": _build_fx_forward,
+    "EQUITY": _build_equity,
 }
 
 # Product types the engine is designed for but whose pricers are not written yet.
 PLANNED = {
-    "EQUITY": "spot x quantity, relative equity shocks",
     "EQUITY_OPTION": "Black-Scholes, spot x vol grid, relative spot + absolute vol shocks",
 }
 

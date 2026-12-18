@@ -8,11 +8,12 @@ All files are **synthetic**, generated deterministically by `data/generate_sampl
 
 | File | Rows | Key | Content |
 |---|---|---|---|
-| `positions.csv` | 11 | business_date, position_id | One row per trade: book, desk, product type, instrument, currency, **signed notional** (bonds: + long / − short; swaps: + receive fixed / − pay fixed; FX forwards: base-currency amount, + buy / − sell) |
+| `positions.csv` | 14 | business_date, position_id | One row per trade: book, desk, product type, instrument, currency, **signed notional** (bonds: + long / − short; swaps: + receive fixed / − pay fixed; FX forwards: base-currency amount, + buy / − sell; equities: number of shares, + long / − short) |
 | `bond_terms.csv` | 3 | business_date, instrument_id | Static fixed-rate bond terms: issue and maturity dates, coupon, frequency, day count, business-day convention, calendar, discount curve |
 | `frn_terms.csv` | 2 | business_date, instrument_id | Static FRN terms: issue and maturity dates, index, spread (bp), reset frequency, fixing lag (business days), day count, business-day convention, calendar, **projection curve** and **discount curve** |
 | `swap_terms.csv` | 3 | business_date, instrument_id | Swap terms (one row per swap trade): effective and maturity dates, fixed rate, fixed frequency and day count, floating index, spread, reset frequency, fixing lag, floating day count, business-day convention, calendar, projection and discount curve |
 | `fx_forward_terms.csv` | 3 | business_date, instrument_id | FX forward terms (one row per trade): currency pair, base and quote currency, contract forward rate (quote per 1 base), delivery date, settlement type, base-currency and quote-currency discount curves. `currency` = the PV currency, which must be the base or the quote currency (USD in all three) |
+| `equity_terms.csv` | 3 | business_date, instrument_id | Stock terms: equity_id (names the risk factor `EQ.<equity_id>.SPOT`), isin, issuer, price currency, exchange, country, sector, market cap, FRTB equity bucket (MAR21.72), and the FX pair converting the price currency to USD (empty for a USD stock). No `currency` column: the position's `currency` is the reporting currency |
 
 Fixed-rate bonds:
 
@@ -60,20 +61,28 @@ traded four days ago close to the market forward (1.1789) and is worth about +3k
 1.3890, above today's USDCAD forward (1.3785), and is worth about +82k CAD = +59k USD. Its PV is priced in
 CAD and converted to USD at the spot.
 
+Equities (desk EQUITY_CASH, book EQUITY_BOOK_G; the notional is a signed **number of shares**):
+
+| position | instrument | shares | direction | price | price ccy | FRTB bucket | FX pair | USD value |
+|---|---|---|---|---|---|---|---|---|
+| POS-0012 | DEMO-EQ-TECH-US | +50,000 | long | 182.40 | USD | 8 (technology) | – | +9,120,000 |
+| POS-0013 | DEMO-EQ-BANK-US | −60,000 | short | 74.15 | USD | 8 (financials) | – | −4,449,000 |
+| POS-0014 | DEMO-EQ-ENERGY-CA | +120,000 | long | 48.60 | CAD | 7 (energy) | USDCAD | +4,180,645 |
+
 ## Sensitivities data (`data/source/sensitivities_data/`)
 
 | File | Rows | Key | Content |
 |---|---|---|---|
-| `frtb_sensitivities.csv` | 60 | business_date, position_id, risk_class, risk_type, bucket, risk_factor, vertex | FRTB SA **GIRR delta** per curve (`risk_factor` = `USD_TSY`, `USD_SOFR`, `EUR_ESTR` or `CAD_CORRA`, `bucket` = the curve's currency) and FRTB vertex (MAR21.8 vertices; MAR21.19 definition: forward 1bp bump of that curve only ÷ 0.0001, so **USD per unit of rate**). Only non-zero vertices are sent. POS-0005 and the FX forwards have one set per curve; the swaps only have SOFR rows. **FX delta** for the FX forwards: `risk_class` FX, `bucket` EUR or CAD (the non-USD currency), `risk_factor` EURUSD or USDCAD, `vertex` SPOT, MAR21.24 definition (forward 1% bump ÷ 0.01, so **USD per unit relative move**) |
-| `fo_sensitivities.csv` | 136 | business_date, position_id, risk_factor_name, sensitivity_type | Front-office **DV01** (USD/bp, positive = loss) and **GAMMA** (USD/bp²) per curve bucket, under FO risk-factor names such as `USD.TSY.ZERO.5Y`, `USD.SOFR.ZERO.2Y`, `EUR.ESTR.ZERO.6M` and `CAD.CORRA.ZERO.1Y`; for the FX forwards also **FX_DELTA** (USD per 1% spot move) and **FX_GAMMA** (USD per (1%)²) on `EURUSD.SPOT` / `USDCAD.SPOT` (FX gamma is zero for EURUSD, +1,564 for POS-0011). **POS-0002 / 1Y DV01 is deliberately 3% stale** so the reconciliation has a break to find |
+| `frtb_sensitivities.csv` | 64 | business_date, position_id, risk_class, risk_type, bucket, risk_factor, vertex | FRTB SA **GIRR delta** per curve (`risk_factor` = `USD_TSY`, `USD_SOFR`, `EUR_ESTR` or `CAD_CORRA`, `bucket` = the curve's currency) and FRTB vertex (MAR21.8 vertices; MAR21.19 definition: forward 1bp bump of that curve only ÷ 0.0001, so **USD per unit of rate**). Only non-zero vertices are sent. POS-0005 and the FX forwards have one set per curve; the swaps only have SOFR rows. **FX delta** for the FX forwards: `risk_class` FX, `bucket` EUR or CAD (the non-USD currency), `risk_factor` EURUSD or USDCAD, `vertex` SPOT, MAR21.24 definition (forward 1% bump ÷ 0.01, so **USD per unit relative move**). **Equity delta** for the equities: `risk_class` EQ, `bucket` 7 or 8, `risk_factor` = equity_id, `vertex` SPOT, MAR21.25 definition (same 1% forward bump). POS-0014 also has an FX row (USDCAD) |
+| `fo_sensitivities.csv` | 144 | business_date, position_id, risk_factor_name, sensitivity_type | Front-office **DV01** (USD/bp, positive = loss) and **GAMMA** (USD/bp²) per curve bucket, under FO risk-factor names such as `USD.TSY.ZERO.5Y`, `USD.SOFR.ZERO.2Y`, `EUR.ESTR.ZERO.6M` and `CAD.CORRA.ZERO.1Y`; for the FX forwards also **FX_DELTA** (USD per 1% spot move) and **FX_GAMMA** (USD per (1%)²) on `EURUSD.SPOT` / `USDCAD.SPOT` (FX gamma is zero for EURUSD, +1,564 for POS-0011); for the equities **EQ_DELTA** and **EQ_GAMMA** on `<equity_id>.SPOT` (gamma zero), plus FX_DELTA / FX_GAMMA on `USDCAD.SPOT` for POS-0014. **POS-0002 / 1Y DV01 is deliberately 3% stale** so the reconciliation has a break to find |
 
 ## Shocks data (`data/source/shocks_data/`)
 
 | File | Rows | Key | Content |
 |---|---|---|---|
-| `risk_factors.csv` | 46 | rf_id | Scenario risk factors `IR.USD.TSY.ZERO.{1M…30Y}`, `IR.USD.SOFR.ZERO.{1M…30Y}`, `IR.EUR.ESTR.ZERO.{1M…30Y}` and `IR.CAD.CORRA.ZERO.{1M…30Y}` (shock type ABSOLUTE, unit BP), and `FX.EURUSD.SPOT`, `FX.USDCAD.SPOT` (risk class FX, type FX_SPOT, shock type **RELATIVE**, unit **PCT**; no curve or tenor) |
+| `risk_factors.csv` | 49 | rf_id | Scenario risk factors `IR.USD.TSY.ZERO.{1M…30Y}`, `IR.USD.SOFR.ZERO.{1M…30Y}`, `IR.EUR.ESTR.ZERO.{1M…30Y}` and `IR.CAD.CORRA.ZERO.{1M…30Y}` (shock type ABSOLUTE, unit BP), and `FX.EURUSD.SPOT`, `FX.USDCAD.SPOT` (risk class FX, type FX_SPOT) and `EQ.DEMO_TECH_US.SPOT`, `EQ.DEMO_BANK_US.SPOT`, `EQ.DEMO_ENERGY_CA.SPOT` (risk class EQ, type EQ_SPOT), all with shock type **RELATIVE**, unit **PCT** and no curve or tenor |
 | `scenario_sets.csv` | 3 | business_date, scenario_set | Set metadata: window, horizon, number of scenarios, data origin |
-| `scenario_shocks.csv` | 24,242 | business_date, scenario_set, scenario_id, rf_id | Long format, one row per scenario × risk factor (527 × 46). FX rows are % moves (−1.5 = −1.5%) |
+| `scenario_shocks.csv` | 25,921 | business_date, scenario_set, scenario_id, rf_id | Long format, one row per scenario × risk factor (529 × 49). FX and equity rows are % moves (−1.5 = −1.5%) |
 
 The scenario sets:
 
@@ -94,14 +103,20 @@ The scenario sets:
 * **CAD CORRA and USDCAD shocks** come from a fourth stream. CAD rates = 0.6 × the Treasury move plus
   their own moves (about 4bp a day, 7bp stressed). USDCAD moves about 0.28% a day (0.44% stressed), rises
   with US 2Y yields and falls when EURUSD rises (correlation about −0.5: a broad USD move).
-* **STRESS_HYPO:** 17 hypothetical shocks:
-  * parallel ±10/25/15/30, ±100 and +200bp (all four curves, FX unchanged)
+* **Equity shocks** come from a fifth stream: return = beta × a market factor + the stock's own move. The
+  market factor falls when US 10Y yields rise and has two jumps in the stressed window (−4.0% and +5.5%).
+  Daily moves are about 1.4–1.7% (2.4–2.8% stressed); the stocks are 0.37–0.51 correlated, and the CAD
+  energy stock also loads −0.6 on USDCAD (oil up: stock up and CAD up).
+* **STRESS_HYPO:** 19 hypothetical shocks:
+  * parallel ±10/25/15/30, ±100 and +200bp (all four curves, FX and equities unchanged)
   * a +300bp shock beyond the grid on purpose
   * bear steepener, bull flattener, a 2s10s twist and a belly hump
   * HYP_013: SOFR +25bp with Treasury unchanged (pure basis stress)
   * HYP_014: EURUSD −10%; HYP_015: EURUSD +25% (beyond the ±20% FX grid on purpose)
   * HYP_016: EUR rates −50bp, USD unchanged
   * HYP_017: USDCAD +10% (CAD weaker)
+  * HYP_018: all stocks −30% (beyond the ±20% grid on purpose)
+  * HYP_019: all stocks −10% with USDCAD +5% (shows the equity × FX cross term)
 
 ## Reference data (`data/source/reference/`)
 
@@ -109,9 +124,10 @@ The scenario sets:
 |---|---|---|---|
 | `yield_curves.csv` | 44 | business_date, curve_id, tenor_label | `USD_TSY`, `USD_SOFR`, `EUR_ESTR` and `CAD_CORRA` continuously compounded zero curves, linear on zero rates |
 | `fx_spot_rates.csv` | 2 | business_date, currency_pair | FX spot per pair: EURUSD = 1.1580 USD per EUR, USDCAD = 1.3950 CAD per USD |
+| `equity_prices.csv` | 3 | business_date, equity_id | Share price and its currency: DEMO_TECH_US 182.40 USD, DEMO_BANK_US 74.15 USD, DEMO_ENERGY_CA 48.60 CAD |
 | `holiday_calendars.csv` | 198 | calendar_id, holiday_date | `USNY`: US federal holidays 2020–2037, weekend-observed |
 | `rate_fixings.csv` | 122 | index_id, fixing_date | Published `USD_SOFR_3M` fixings, every USNY business day from 2026-06-01 to 2026-11-24. The FRNs' current coupons use the 2026-09-11 (POS-0004) and 2026-10-16 (POS-0005) fixings; the swaps use 2026-09-11 (POS-0006) and 2026-11-18 (POS-0007) |
-| `rf_name_mapping.csv` | 46 | source_system, source_risk_factor | Governed mapping from FO risk-factor names to engine `rf_id` (`EURUSD.SPOT` → `FX.EURUSD.SPOT`, `USDCAD.SPOT` → `FX.USDCAD.SPOT`) |
+| `rf_name_mapping.csv` | 49 | source_system, source_risk_factor | Governed mapping from FO risk-factor names to engine `rf_id` (`EURUSD.SPOT` → `FX.EURUSD.SPOT`, `DEMO_TECH_US.SPOT` → `EQ.DEMO_TECH_US.SPOT`, ...) |
 
 ## Lineage columns added at ingestion
 

@@ -23,8 +23,8 @@ def bumped_rf_sensitivities(
 ) -> pd.DataFrame:
     """Central-difference delta and diagonal gamma for each scenario risk factor.
 
-    Rate risk factors are bumped by ``bump_bp`` (bp); FX spot risk factors (RELATIVE shocks) by
-    a 1% relative move. Results are always per canonical unit of the risk factor, so for an FX
+    Rate risk factors are bumped by ``bump_bp`` (bp); FX and equity spot risk factors (RELATIVE
+    shocks) by a 1% relative move. Results are always per canonical unit of the risk factor, so for an FX
     spot ``delta_per_bp`` is dPV per unit relative move (= PnL of a +100% move if linear) and
     ``gamma_per_bp2`` is d2PV / d(rel)^2; the column names keep the rates wording.
     """
@@ -46,10 +46,11 @@ def bumped_rf_sensitivities(
     )
 
 
-def frtb_fx_deltas(instrument, market: MarketState, bump_rel: float = 0.01) -> pd.DataFrame:
+def frtb_fx_deltas(instrument, market: MarketState, bump_rel: float = 0.01, prefix: str = "FX.") -> pd.DataFrame:
     """FRTB FX delta (MAR21.24): forward 1% relative bump of each FX spot risk factor,
-    s = (V(1.01 FX) - V(FX)) / 0.01, i.e. per unit of relative move."""
-    fx_rfs = [rf for rf in instrument.risk_factor_ids(market) if market.is_relative_rf(rf)]
+    s = (V(1.01 FX) - V(FX)) / 0.01, i.e. per unit of relative move. With prefix "EQ." the same
+    definition gives the FRTB equity delta (MAR21.25)."""
+    fx_rfs = [rf for rf in instrument.risk_factor_ids(market) if market.is_relative_rf(rf) and rf.startswith(prefix)]
     if not fx_rfs:
         return pd.DataFrame(columns=["rf_id", "delta_per_unit"])
     rows = np.vstack([np.zeros(len(fx_rfs)), np.eye(len(fx_rfs)) * bump_rel])
@@ -79,3 +80,8 @@ def frtb_vertex_deltas(
             "delta_per_bp": (pv[1:] - pv[0]) / bump_bp,
         }
     )
+
+
+def frtb_eq_deltas(instrument, market: MarketState, bump_rel: float = 0.01) -> pd.DataFrame:
+    """FRTB equity delta (MAR21.25): (V(1.01 EQ) - V(EQ)) / 0.01 per equity spot risk factor."""
+    return frtb_fx_deltas(instrument, market, bump_rel, prefix="EQ.")

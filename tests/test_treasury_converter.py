@@ -33,9 +33,9 @@ def test_converter_replaces_var_and_svar_sets(tmp_path):
                "--svar-start", "2022-03-01", "--svar-end", "2023-02-28", "--shocks-dir", str(shocks_dir)])
     shocks = pd.read_csv(shocks_dir / "scenario_shocks.csv")
     counts = shocks.groupby("scenario_set")["scenario_id"].nunique()
-    assert counts["VAR_1D"] == 260 and counts["STRESS_HYPO"] == 17 and counts["SVAR_1D"] > 200
-    # 11 tenors x 4 curves (Treasury, SOFR, EUR ESTR, CAD CORRA) + the EURUSD and USDCAD spots
-    assert shocks.groupby(["scenario_set", "scenario_id"]).size().eq(46).all()
+    assert counts["VAR_1D"] == 260 and counts["STRESS_HYPO"] == 19 and counts["SVAR_1D"] > 200
+    # 11 tenors x 4 curves (Treasury, SOFR, EUR ESTR, CAD CORRA) + 2 FX spots + 3 equity spots
+    assert shocks.groupby(["scenario_set", "scenario_id"]).size().eq(49).all()
     assert shocks.duplicated(["scenario_set", "scenario_id", "rf_id"]).sum() == 0
     # EUR / FX shocks are not in the Treasury file: the synthetic ones are kept by scenario number
     old = pd.read_csv(ROOT / "data" / "source" / "shocks_data" / "scenario_shocks.csv")

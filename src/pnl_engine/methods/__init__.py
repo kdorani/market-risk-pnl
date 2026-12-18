@@ -13,7 +13,12 @@ from .grid_ladder import (
 
 #from .interpolation import interp_with_flag
 #from .ladder import RevaluationLadder, apply_ladders, build_ladders
-from .sensitivity_calculation import bumped_rf_sensitivities, frtb_fx_deltas, frtb_vertex_deltas
+from .sensitivity_calculation import (
+    bumped_rf_sensitivities,
+    frtb_eq_deltas,
+    frtb_fx_deltas,
+    frtb_vertex_deltas,
+)
 from .taylor import taylor_pnl
 
 METHODS = ("FULL_REVALUATION", "TAYLOR", "GRID", "LADDER")
@@ -34,4 +39,5 @@ __all__ = [
     "bumped_rf_sensitivities",
     "frtb_vertex_deltas",
     "frtb_fx_deltas",
+    "frtb_eq_deltas",
 ]
