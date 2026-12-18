@@ -173,7 +173,7 @@ class FixedRateBond(Instrument):
         t = flows["t_years"].to_numpy()
 
         curve = market.curve(self.discount_curve_id)
-        node_used = linear_interp_weights(curve.tenors, t).sum(axis=1) > 0
+        node_used = linear_interp_weights(curve.tenors, t).sum(axis=1) > 0 # sum by each row which is curve tenor
         rf_ids, weights = market.curve_node_rf[self.discount_curve_id]
         rf_used = (weights[node_used] != 0).any(axis=0)
         return [rf for rf, used in zip(rf_ids, rf_used, strict=True) if used]
