@@ -1,38 +1,40 @@
 # Projection engine run report
 
-- run_id: `2026-11-24_023104_40a5a1`
+- run_id: `2026-11-24_001701_0928c3`
 - business date: 2026-11-24
 - methods: FULL_REVALUATION, TAYLOR, GRID, LADDER
-- scenario sets: {'STRESS_HYPO': 19, 'SVAR_1D': 250, 'VAR_1D': 260}
-- engine 0.6.0, PySpark 4.3.0, Python 3.13.18
+- scenario sets: {'STRESS_HYPO': 22, 'SVAR_1D': 250, 'VAR_1D': 260}
+- engine 0.7.0, PySpark 4.3.0, Python 3.13.18
 
 ## Step 01: Ingestion (position, sensitivity, shock and reference sources -> engine staging tables)
 
 Each upstream table is read with an explicit schema, filtered to the business date, tagged with lineage columns and persisted as an engine-owned Parquet table (stg_*).
 
-**ingestion_summary** — 17 rows (`01_ingestion_summary.csv`)
+**ingestion_summary** — 19 rows (`01_ingestion_summary.csv`)
 
 | source_system | source_object | staging_table | rows_read | rows_for_business_date | columns | primary_key | sha256_prefix |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| POSITION_DATA | positions | stg_positions | 14 | 14 | 11 | business_date, position_id | 5a4bb34743f2 |
+| POSITION_DATA | positions | stg_positions | 18 | 18 | 11 | business_date, position_id | cea8647fa025 |
 | POSITION_DATA | bond_terms | stg_bond_terms | 3 | 3 | 13 | business_date, instrument_id | 5980ad3d0b0c |
 | POSITION_DATA | frn_terms | stg_frn_terms | 2 | 2 | 16 | business_date, instrument_id | c0360069b527 |
 | POSITION_DATA | swap_terms | stg_swap_terms | 3 | 3 | 17 | business_date, instrument_id | a4d1395df54e |
 | POSITION_DATA | fx_forward_terms | stg_fx_forward_terms | 3 | 3 | 11 | business_date, instrument_id | ba96d0de7158 |
 | POSITION_DATA | equity_terms | stg_equity_terms | 3 | 3 | 12 | business_date, instrument_id | d21932b7dbf3 |
-| SENSITIVITIES_DATA | fo_sensitivities | stg_fo_sensitivities | 144 | 144 | 9 | business_date, position_id, risk_factor_name, sensitivity_type | e18aeac8a44d |
-| SENSITIVITIES_DATA | frtb_sensitivities | stg_frtb_sensitivities | 64 | 64 | 13 | business_date, position_id, risk_class, risk_type, bucket, risk_factor, vertex | 88dcd367aa9f |
-| SHOCKS_DATA | risk_factors | stg_risk_factors | 49 | 49 | 10 | rf_id | 61935d86457d |
-| SHOCKS_DATA | scenario_sets | stg_scenario_sets | 3 | 3 | 8 | business_date, scenario_set | 3f235cebab36 |
-| SHOCKS_DATA | scenario_shocks | stg_scenario_shocks | 25921 | 25921 | 8 | business_date, scenario_set, scenario_id, rf_id | 6e5f4e6a0e43 |
+| POSITION_DATA | equity_option_terms | stg_equity_option_terms | 4 | 4 | 14 | business_date, instrument_id | 818129aceca8 |
+| SENSITIVITIES_DATA | fo_sensitivities | stg_fo_sensitivities | 182 | 182 | 9 | business_date, position_id, risk_factor_name, sensitivity_type | 705430aea5c2 |
+| SENSITIVITIES_DATA | frtb_sensitivities | stg_frtb_sensitivities | 82 | 82 | 13 | business_date, position_id, risk_class, risk_type, bucket, risk_factor, vertex | 4cf71bcbe467 |
+| SHOCKS_DATA | risk_factors | stg_risk_factors | 64 | 64 | 10 | rf_id | 5142aea11558 |
+| SHOCKS_DATA | scenario_sets | stg_scenario_sets | 3 | 3 | 8 | business_date, scenario_set | 21d16e87cb81 |
+| SHOCKS_DATA | scenario_shocks | stg_scenario_shocks | 34048 | 34048 | 8 | business_date, scenario_set, scenario_id, rf_id | 9a65ef313be2 |
 | REFERENCE | yield_curves | stg_yield_curves | 44 | 44 | 9 | business_date, curve_id, tenor_label | 86961bb8cf2a |
 | REFERENCE | holiday_calendars | stg_holiday_calendars | 198 | 198 | 3 | calendar_id, holiday_date | 4e5f3789c510 |
 | REFERENCE | rate_fixings | stg_rate_fixings | 122 | 122 | 4 | index_id, fixing_date | a3bd8f2cdda5 |
 | REFERENCE | fx_spot_rates | stg_fx_spot_rates | 2 | 2 | 4 | business_date, currency_pair | c94c9b03f9bc |
 | REFERENCE | equity_prices | stg_equity_prices | 3 | 3 | 5 | business_date, equity_id | 7c31d23dad8c |
-| REFERENCE | rf_name_mapping | stg_rf_name_mapping | 49 | 49 | 5 | source_system, source_risk_factor | a67959a32663 |
+| REFERENCE | equity_vol_surfaces | stg_equity_vol_surfaces | 15 | 15 | 8 | business_date, equity_id, tenor_label | 15bc75ab2a1a |
+| REFERENCE | rf_name_mapping | stg_rf_name_mapping | 64 | 64 | 5 | source_system, source_risk_factor | 6442e87f76f2 |
 
-**stg_positions** — 14 rows (`01_stg_positions.csv`)
+**stg_positions** — 18 rows (`01_stg_positions.csv`)
 
 | position_id | trade_id | book_id | desk_id | product_type | instrument_id | currency | notional | trade_date | source_system |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -50,6 +52,10 @@ Each upstream table is read with an explicit schema, filtered to the business da
 | POS-0012 | TRD-EQ-0012 | EQUITY_BOOK_G | EQUITY_CASH | EQUITY | DEMO-EQ-TECH-US | USD | 50,000.00 | 2026-06-10 | POSITION_DATA |
 | POS-0013 | TRD-EQ-0013 | EQUITY_BOOK_G | EQUITY_CASH | EQUITY | DEMO-EQ-BANK-US | USD | -60,000.00 | 2026-10-21 | POSITION_DATA |
 | POS-0014 | TRD-EQ-0014 | EQUITY_BOOK_G | EQUITY_CASH | EQUITY | DEMO-EQ-ENERGY-CA | USD | 120,000.00 | 2026-08-04 | POSITION_DATA |
+| POS-0015 | TRD-EQO-0015 | EQUITY_OPTIONS_BOOK_H | EQUITY_DERIVATIVES | EQUITY_OPTION | DEMO-EQO-TECH-C190-20270618 | USD | 400.00 | 2026-09-14 | POSITION_DATA |
+| POS-0016 | TRD-EQO-0016 | EQUITY_OPTIONS_BOOK_H | EQUITY_DERIVATIVES | EQUITY_OPTION | DEMO-EQO-BANK-P70-20270319 | USD | -500.00 | 2026-10-07 | POSITION_DATA |
+| POS-0017 | TRD-EQO-0017 | EQUITY_OPTIONS_BOOK_H | EQUITY_DERIVATIVES | EQUITY_OPTION | DEMO-EQO-ENERGY-P46-20271217 | USD | 600.00 | 2026-07-20 | POSITION_DATA |
+| POS-0018 | TRD-EQO-0018 | EQUITY_OPTIONS_BOOK_H | EQUITY_DERIVATIVES | EQUITY_OPTION | DEMO-EQO-TECH-C190-20261218 | USD | -300.00 | 2026-11-02 | POSITION_DATA |
 
 **stg_bond_terms** — 3 rows (`01_stg_bond_terms.csv`)
 
@@ -90,6 +96,15 @@ Each upstream table is read with an explicit schema, filtered to the business da
 | DEMO-EQ-BANK-US | DEMO_BANK_US | DEMO00000102 | DEMO_BANK_CORP | USD | DEMO_US_EXCHANGE | US | FINANCIALS | LARGE | 8 |  |
 | DEMO-EQ-ENERGY-CA | DEMO_ENERGY_CA | DEMO00000103 | DEMO_ENERGY_CORP | CAD | DEMO_CA_EXCHANGE | CA | ENERGY | LARGE | 7 | USDCAD |
 
+**stg_equity_option_terms** — 4 rows (`01_stg_equity_option_terms.csv`)
+
+| instrument_id | equity_id | option_type | exercise_style | strike | expiry_date | contract_multiplier | price_currency | discount_curve_id | settlement_type | exchange | frtb_bucket | fx_pair |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| DEMO-EQO-TECH-C190-20270618 | DEMO_TECH_US | CALL | EUROPEAN | 190.00 | 2027-06-18 | 100.00 | USD | USD_SOFR | PHYSICAL | DEMO_US_EXCHANGE | 8 |  |
+| DEMO-EQO-BANK-P70-20270319 | DEMO_BANK_US | PUT | EUROPEAN | 70 | 2027-03-19 | 100.00 | USD | USD_SOFR | PHYSICAL | DEMO_US_EXCHANGE | 8 |  |
+| DEMO-EQO-ENERGY-P46-20271217 | DEMO_ENERGY_CA | PUT | EUROPEAN | 46 | 2027-12-17 | 100.00 | CAD | CAD_CORRA | PHYSICAL | DEMO_CA_EXCHANGE | 7 | USDCAD |
+| DEMO-EQO-TECH-C190-20261218 | DEMO_TECH_US | CALL | EUROPEAN | 190.00 | 2026-12-18 | 100.00 | USD | USD_SOFR | PHYSICAL | DEMO_US_EXCHANGE | 8 |  |
+
 **stg_fx_spot_rates** — 2 rows (`01_stg_fx_spot_rates.csv`)
 
 | currency_pair | spot_rate | source |
@@ -105,12 +120,32 @@ Each upstream table is read with an explicit schema, filtered to the business da
 | DEMO_BANK_US | 74.15 | USD | SYNTHETIC_DEMO |
 | DEMO_ENERGY_CA | 48.6 | CAD | SYNTHETIC_DEMO |
 
+**stg_equity_vol_surfaces** — 15 rows (`01_stg_equity_vol_surfaces.csv`)
+
+| equity_id | vol_surface_id | tenor_label | tenor_years | implied_vol | vol_type | source |
+| --- | --- | --- | --- | --- | --- | --- |
+| DEMO_TECH_US | DEMO_TECH_US_VOL | 1M | 0.0833 | 0.34 | ATM | SYNTHETIC_DEMO |
+| DEMO_TECH_US | DEMO_TECH_US_VOL | 3M | 0.25 | 0.32 | ATM | SYNTHETIC_DEMO |
+| DEMO_TECH_US | DEMO_TECH_US_VOL | 6M | 0.5 | 0.31 | ATM | SYNTHETIC_DEMO |
+| DEMO_TECH_US | DEMO_TECH_US_VOL | 1Y | 1 | 0.3 | ATM | SYNTHETIC_DEMO |
+| DEMO_TECH_US | DEMO_TECH_US_VOL | 2Y | 2 | 0.295 | ATM | SYNTHETIC_DEMO |
+| DEMO_BANK_US | DEMO_BANK_US_VOL | 1M | 0.0833 | 0.27 | ATM | SYNTHETIC_DEMO |
+| DEMO_BANK_US | DEMO_BANK_US_VOL | 3M | 0.25 | 0.26 | ATM | SYNTHETIC_DEMO |
+| DEMO_BANK_US | DEMO_BANK_US_VOL | 6M | 0.5 | 0.255 | ATM | SYNTHETIC_DEMO |
+| DEMO_BANK_US | DEMO_BANK_US_VOL | 1Y | 1 | 0.25 | ATM | SYNTHETIC_DEMO |
+| DEMO_BANK_US | DEMO_BANK_US_VOL | 2Y | 2 | 0.245 | ATM | SYNTHETIC_DEMO |
+| DEMO_ENERGY_CA | DEMO_ENERGY_CA_VOL | 1M | 0.0833 | 0.31 | ATM | SYNTHETIC_DEMO |
+| DEMO_ENERGY_CA | DEMO_ENERGY_CA_VOL | 3M | 0.25 | 0.3 | ATM | SYNTHETIC_DEMO |
+| DEMO_ENERGY_CA | DEMO_ENERGY_CA_VOL | 6M | 0.5 | 0.29 | ATM | SYNTHETIC_DEMO |
+| DEMO_ENERGY_CA | DEMO_ENERGY_CA_VOL | 1Y | 1 | 0.28 | ATM | SYNTHETIC_DEMO |
+| DEMO_ENERGY_CA | DEMO_ENERGY_CA_VOL | 2Y | 2 | 0.275 | ATM | SYNTHETIC_DEMO |
+
 
 ## Step 02: Data-quality checks
 
 Keys, referential integrity, ranges, units and scenario-matrix completeness. Any ERROR check that fails stops the run before pricing.
 
-**dq_results** — 112 rows (`02_dq_results.csv`)
+**dq_results** — 137 rows (`02_dq_results.csv`)
 
 | table | check | severity | status | failed_rows | sample |
 | --- | --- | --- | --- | --- | --- |
@@ -126,6 +161,8 @@ Keys, referential integrity, ranges, units and scenario-matrix completeness. Any
 | fx_forward_terms | primary_key_unique | ERROR | PASS | 0 |  |
 | equity_terms | primary_key_not_null | ERROR | PASS | 0 |  |
 | equity_terms | primary_key_unique | ERROR | PASS | 0 |  |
+| equity_option_terms | primary_key_not_null | ERROR | PASS | 0 |  |
+| equity_option_terms | primary_key_unique | ERROR | PASS | 0 |  |
 | fo_sensitivities | primary_key_not_null | ERROR | PASS | 0 |  |
 | fo_sensitivities | primary_key_unique | ERROR | PASS | 0 |  |
 | frtb_sensitivities | primary_key_not_null | ERROR | PASS | 0 |  |
@@ -146,6 +183,8 @@ Keys, referential integrity, ranges, units and scenario-matrix completeness. Any
 | fx_spot_rates | primary_key_unique | ERROR | PASS | 0 |  |
 | equity_prices | primary_key_not_null | ERROR | PASS | 0 |  |
 | equity_prices | primary_key_unique | ERROR | PASS | 0 |  |
+| equity_vol_surfaces | primary_key_not_null | ERROR | PASS | 0 |  |
+| equity_vol_surfaces | primary_key_unique | ERROR | PASS | 0 |  |
 | rf_name_mapping | primary_key_not_null | ERROR | PASS | 0 |  |
 | rf_name_mapping | primary_key_unique | ERROR | PASS | 0 |  |
 | positions | product_type_supported | ERROR | PASS | 0 |  |
@@ -199,79 +238,79 @@ Keys, referential integrity, ranges, units and scenario-matrix completeness. Any
 | positions | equity_fx_pair_converts_currency | ERROR | PASS | 0 |  |
 | equity_terms | fx_spot_rate_exists | ERROR | PASS | 0 |  |
 | equity_terms | fx_risk_factor_exists | ERROR | PASS | 0 |  |
-| rate_fixings | rate_in_range | ERROR | PASS | 0 |  |
-| bond_terms | maturity_after_issue | ERROR | PASS | 0 |  |
-| bond_terms | not_matured | ERROR | PASS | 0 |  |
-| bond_terms | coupon_frequency_valid | ERROR | PASS | 0 |  |
-| bond_terms | coupon_rate_in_range | WARN | PASS | 0 |  |
-| bond_terms | day_count_supported | ERROR | PASS | 0 |  |
-| bond_terms | discount_curve_exists | ERROR | PASS | 0 |  |
-| bond_terms | calendar_exists | ERROR | PASS | 0 |  |
-| yield_curves | zero_rate_in_range | ERROR | PASS | 0 |  |
-| yield_curves | tenor_positive | ERROR | PASS | 0 |  |
-| risk_factors | shock_type_unit_known | ERROR | PASS | 0 |  |
-| scenario_shocks | rf_defined_in_risk_factors | ERROR | PASS | 0 |  |
-| scenario_shocks | unit_matches_rf_definition | ERROR | PASS | 0 |  |
-| scenario_shocks | abs_shock_below_1000bp | WARN | PASS | 0 |  |
-| scenario_shocks | rel_shock_below_50pct | WARN | PASS | 0 |  |
+| positions | equity_option_has_terms | ERROR | PASS | 0 |  |
+| equity_option_terms | option_type_valid | ERROR | PASS | 0 |  |
+| equity_option_terms | exercise_style_supported | ERROR | PASS | 0 |  |
+| equity_option_terms | strike_positive | ERROR | PASS | 0 |  |
+| equity_option_terms | contract_multiplier_positive | ERROR | PASS | 0 |  |
+| equity_option_terms | not_expired | ERROR | PASS | 0 |  |
+| equity_option_terms | underlying_price_exists | ERROR | PASS | 0 |  |
+| equity_option_terms | price_currency_matches_prices | ERROR | PASS | 0 |  |
+| equity_option_terms | strike_within_50pct_of_spot | WARN | PASS | 0 |  |
+| equity_option_terms | spot_risk_factor_exists | ERROR | PASS | 0 |  |
+| equity_option_terms | vol_surface_exists | ERROR | PASS | 0 |  |
 
-_showing first 100 of 112 rows_
+_showing first 100 of 137 rows_
 
 
 ## Step 03: Market data and base valuation
 
-Base zero curves (with their node -> scenario risk-factor mapping), bond schedules with business-day-adjusted pay dates and accruals (ACT/ACT ICMA for fixed-rate bonds, ACT/360 for FRNs, whose current coupon comes from the published fixing and later coupons from projected forwards), and base PVs (dirty = PV of future cash flows; clean = dirty - accrued).
+Base zero curves (with their node -> scenario risk-factor mapping), bond schedules with business-day-adjusted pay dates and accruals (ACT/ACT ICMA for fixed-rate bonds, ACT/360 for FRNs, whose current coupon comes from the published fixing and later coupons from projected forwards), and base PVs (dirty = PV of future cash flows; clean = dirty - accrued). Equity options are priced with Black-Scholes on the stock price, the ATM implied vol at expiry and the discount curve (fixed_rate = strike, par_rate = forward price).
 
-**base_curve_and_node_mapping** — 44 rows (`03_base_curve_and_node_mapping.csv`)
+**base_curve_and_node_mapping** — 59 rows (`03_base_curve_and_node_mapping.csv`)
 
-| curve_id | node_label | node_tenor_years | zero_rate | rf_id | weight |
-| --- | --- | --- | --- | --- | --- |
-| CAD_CORRA | 1M | 0.0833 | 0.0224 | IR.CAD.CORRA.ZERO.1M | 1 |
-| CAD_CORRA | 3M | 0.25 | 0.0224 | IR.CAD.CORRA.ZERO.3M | 1 |
-| CAD_CORRA | 6M | 0.5 | 0.0225 | IR.CAD.CORRA.ZERO.6M | 1 |
-| CAD_CORRA | 1Y | 1 | 0.0228 | IR.CAD.CORRA.ZERO.1Y | 1 |
-| CAD_CORRA | 2Y | 2 | 0.0234 | IR.CAD.CORRA.ZERO.2Y | 1 |
-| CAD_CORRA | 3Y | 3 | 0.0245 | IR.CAD.CORRA.ZERO.3Y | 1 |
-| CAD_CORRA | 5Y | 5 | 0.0262 | IR.CAD.CORRA.ZERO.5Y | 1 |
-| CAD_CORRA | 7Y | 7 | 0.028 | IR.CAD.CORRA.ZERO.7Y | 1 |
-| CAD_CORRA | 10Y | 10 | 0.0298 | IR.CAD.CORRA.ZERO.10Y | 1 |
-| CAD_CORRA | 20Y | 20 | 0.0322 | IR.CAD.CORRA.ZERO.20Y | 1 |
-| CAD_CORRA | 30Y | 30 | 0.033 | IR.CAD.CORRA.ZERO.30Y | 1 |
-| EUR_ESTR | 1M | 0.0833 | 0.0193 | IR.EUR.ESTR.ZERO.1M | 1 |
-| EUR_ESTR | 3M | 0.25 | 0.0192 | IR.EUR.ESTR.ZERO.3M | 1 |
-| EUR_ESTR | 6M | 0.5 | 0.019 | IR.EUR.ESTR.ZERO.6M | 1 |
-| EUR_ESTR | 1Y | 1 | 0.0189 | IR.EUR.ESTR.ZERO.1Y | 1 |
-| EUR_ESTR | 2Y | 2 | 0.0195 | IR.EUR.ESTR.ZERO.2Y | 1 |
-| EUR_ESTR | 3Y | 3 | 0.0203 | IR.EUR.ESTR.ZERO.3Y | 1 |
-| EUR_ESTR | 5Y | 5 | 0.0218 | IR.EUR.ESTR.ZERO.5Y | 1 |
-| EUR_ESTR | 7Y | 7 | 0.0232 | IR.EUR.ESTR.ZERO.7Y | 1 |
-| EUR_ESTR | 10Y | 10 | 0.0248 | IR.EUR.ESTR.ZERO.10Y | 1 |
-| EUR_ESTR | 20Y | 20 | 0.0265 | IR.EUR.ESTR.ZERO.20Y | 1 |
-| EUR_ESTR | 30Y | 30 | 0.0262 | IR.EUR.ESTR.ZERO.30Y | 1 |
-| USD_SOFR | 1M | 0.0833 | 0.0393 | IR.USD.SOFR.ZERO.1M | 1 |
-| USD_SOFR | 3M | 0.25 | 0.039 | IR.USD.SOFR.ZERO.3M | 1 |
-| USD_SOFR | 6M | 0.5 | 0.0383 | IR.USD.SOFR.ZERO.6M | 1 |
+| curve_id | node_label | node_tenor_years | zero_rate | rf_id | weight | implied_vol |
+| --- | --- | --- | --- | --- | --- | --- |
+| CAD_CORRA | 1M | 0.0833 | 0.0224 | IR.CAD.CORRA.ZERO.1M | 1 |  |
+| CAD_CORRA | 3M | 0.25 | 0.0224 | IR.CAD.CORRA.ZERO.3M | 1 |  |
+| CAD_CORRA | 6M | 0.5 | 0.0225 | IR.CAD.CORRA.ZERO.6M | 1 |  |
+| CAD_CORRA | 1Y | 1 | 0.0228 | IR.CAD.CORRA.ZERO.1Y | 1 |  |
+| CAD_CORRA | 2Y | 2 | 0.0234 | IR.CAD.CORRA.ZERO.2Y | 1 |  |
+| CAD_CORRA | 3Y | 3 | 0.0245 | IR.CAD.CORRA.ZERO.3Y | 1 |  |
+| CAD_CORRA | 5Y | 5 | 0.0262 | IR.CAD.CORRA.ZERO.5Y | 1 |  |
+| CAD_CORRA | 7Y | 7 | 0.028 | IR.CAD.CORRA.ZERO.7Y | 1 |  |
+| CAD_CORRA | 10Y | 10 | 0.0298 | IR.CAD.CORRA.ZERO.10Y | 1 |  |
+| CAD_CORRA | 20Y | 20 | 0.0322 | IR.CAD.CORRA.ZERO.20Y | 1 |  |
+| CAD_CORRA | 30Y | 30 | 0.033 | IR.CAD.CORRA.ZERO.30Y | 1 |  |
+| EUR_ESTR | 1M | 0.0833 | 0.0193 | IR.EUR.ESTR.ZERO.1M | 1 |  |
+| EUR_ESTR | 3M | 0.25 | 0.0192 | IR.EUR.ESTR.ZERO.3M | 1 |  |
+| EUR_ESTR | 6M | 0.5 | 0.019 | IR.EUR.ESTR.ZERO.6M | 1 |  |
+| EUR_ESTR | 1Y | 1 | 0.0189 | IR.EUR.ESTR.ZERO.1Y | 1 |  |
+| EUR_ESTR | 2Y | 2 | 0.0195 | IR.EUR.ESTR.ZERO.2Y | 1 |  |
+| EUR_ESTR | 3Y | 3 | 0.0203 | IR.EUR.ESTR.ZERO.3Y | 1 |  |
+| EUR_ESTR | 5Y | 5 | 0.0218 | IR.EUR.ESTR.ZERO.5Y | 1 |  |
+| EUR_ESTR | 7Y | 7 | 0.0232 | IR.EUR.ESTR.ZERO.7Y | 1 |  |
+| EUR_ESTR | 10Y | 10 | 0.0248 | IR.EUR.ESTR.ZERO.10Y | 1 |  |
+| EUR_ESTR | 20Y | 20 | 0.0265 | IR.EUR.ESTR.ZERO.20Y | 1 |  |
+| EUR_ESTR | 30Y | 30 | 0.0262 | IR.EUR.ESTR.ZERO.30Y | 1 |  |
+| USD_SOFR | 1M | 0.0833 | 0.0393 | IR.USD.SOFR.ZERO.1M | 1 |  |
+| USD_SOFR | 3M | 0.25 | 0.039 | IR.USD.SOFR.ZERO.3M | 1 |  |
+| USD_SOFR | 6M | 0.5 | 0.0383 | IR.USD.SOFR.ZERO.6M | 1 |  |
 
-_showing first 25 of 44 rows_
+_showing first 25 of 59 rows_
 
-**position_valuation** — 14 rows (`03_position_valuation.csv`)
+**position_valuation** — 18 rows (`03_position_valuation.csv`)
 
 | position_id | product_type | status | message | base_pv | dirty_pv | accrued_interest | clean_pv | clean_price_per_100 | dirty_price_per_100 | macaulay_duration_years | current_coupon_rate | n_future_cashflows | final_maturity_years | fixed_rate | par_rate |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | POS-0003 | FIXED_RATE_BOND | OK |  | 5,183,779.25 | 5,183,779.25 | 58,322.01 | 5,125,457.24 | 102.51 | 103.68 | 7.9951 | 0.0425 | 20 | 9.7315 |  |  |
-| POS-0006 | INTEREST_RATE_SWAP | OK |  | 279,351.96 | 279,351.96 | 205,865.28 | 73,486.68 |  |  |  | 0.039422 | 26 | 4.063 | 0.036 | 0.0333 |
-| POS-0007 | INTEREST_RATE_SWAP | OK |  | -265,071.52 | -265,071.52 | -144,324.00 | -120,747.52 |  |  |  | 0.038806 | 59 | 9.7452 | 0.0385 | 0.0364 |
-| POS-0008 | INTEREST_RATE_SWAP | OK |  | -28,489.64 | -28,489.64 | 0 | -28,489.64 |  |  |  |  | 12 | 2.5589 | 0.034 | 0.0344 |
-| POS-0009 | FX_FORWARD | OK |  | 53,359.72 | 53,359.72 | 0 | 53,359.72 |  |  |  |  | 2 | 0.5589 | 1.165 | 1.1705 |
-| POS-0010 | FX_FORWARD | OK |  | 3,384.17 | 3,384.17 | 0 | 3,384.17 |  |  |  |  | 2 | 1 | 1.1795 | 1.1789 |
-| POS-0011 | FX_FORWARD | OK |  | 58,924.02 | 58,924.02 | 0 | 58,924.02 |  |  |  |  | 2 | 0.8082 | 1.389 | 1.3785 |
+| POS-0006 | INTEREST_RATE_SWAP | OK |  | 279,351.96 | 279,351.96 | 205,865.28 | 73,486.68 |  |  |  | 0.039422 | 26 | 4.063 | 0.04 | 0.03 |
+| POS-0007 | INTEREST_RATE_SWAP | OK |  | -265,071.52 | -265,071.52 | -144,324.00 | -120,747.52 |  |  |  | 0.038806 | 59 | 9.7452 | 0.04 | 0.04 |
+| POS-0008 | INTEREST_RATE_SWAP | OK |  | -28,489.64 | -28,489.64 | 0 | -28,489.64 |  |  |  |  | 12 | 2.5589 | 0.03 | 0.03 |
+| POS-0009 | FX_FORWARD | OK |  | 53,359.72 | 53,359.72 | 0 | 53,359.72 |  |  |  |  | 2 | 0.5589 | 1.16 | 1.17 |
+| POS-0010 | FX_FORWARD | OK |  | 3,384.17 | 3,384.17 | 0 | 3,384.17 |  |  |  |  | 2 | 1 | 1.18 | 1.18 |
+| POS-0011 | FX_FORWARD | OK |  | 58,924.02 | 58,924.02 | 0 | 58,924.02 |  |  |  |  | 2 | 0.8082 | 1.39 | 1.38 |
 | POS-0012 | EQUITY | OK |  | 9,120,000.00 | 9,120,000.00 | 0 | 9,120,000.00 |  |  |  |  | 0 |  |  |  |
 | POS-0013 | EQUITY | OK |  | -4,449,000.00 | -4,449,000.00 | 0 | -4,449,000.00 |  |  |  |  | 0 |  |  |  |
+| POS-0016 | EQUITY_OPTION | OK |  | -105,797.21 | -105,797.21 | 0 | -105,797.21 |  |  |  |  | 0 | 0.3151 | 70 | 75.06 |
+| POS-0017 | EQUITY_OPTION | OK |  | 159,456.51 | 159,456.51 | 0 | 159,456.51 |  |  |  |  | 0 | 1.063 | 46 | 49.79 |
 | POS-0001 | FIXED_RATE_BOND | OK |  | 11,048,127.59 | 11,048,127.59 | 14,794.52 | 11,033,333.07 | 110.33 | 110.48 | 4.4763 | 0.06 | 5 | 4.9836 |  |  |
 | POS-0002 | FIXED_RATE_BOND | OK |  | -19,970,380.86 | -19,970,380.86 | -17,403.31 | -19,952,977.54 | 99.76 | 99.85 | 1.9269 | 0.035 | 4 | 1.9781 |  |  |
 | POS-0004 | FLOATING_RATE_BOND | OK |  | 15,371,505.40 | 15,371,505.40 | 128,105.83 | 15,243,399.57 | 101.62 | 102.48 | 3.5289 | 0.043922 | 16 | 3.8137 |  |  |
 | POS-0005 | FLOATING_RATE_BOND | OK |  | -8,053,509.75 | -8,053,509.75 | -32,000.89 | -8,021,508.86 | 100.27 | 100.67 | 1.8402 | 0.041144 | 8 | 1.9068 |  |  |
 | POS-0014 | EQUITY | OK |  | 4,180,645.16 | 4,180,645.16 | 0 | 4,180,645.16 |  |  |  |  | 0 |  |  |  |
+| POS-0015 | EQUITY_OPTION | OK |  | 611,308.50 | 611,308.50 | 0 | 611,308.50 |  |  |  |  | 0 | 0.5644 | 190.00 | 186.37 |
+| POS-0018 | EQUITY_OPTION | OK |  | -105,675.63 | -105,675.63 | 0 | -105,675.63 |  |  |  |  | 0 | 0.0658 | 190.00 | 182.87 |
 
 **bond_cashflows** — 156 rows (`03_bond_cashflows.csv`)
 
@@ -310,7 +349,7 @@ _showing first 25 of 156 rows_
 
 Position -> scenario risk factors it is exposed to (engine bump-and-revalue delta and gamma per factor), and sensitivity risk factors (FRTB vertices, FO bucket names) -> scenario risk factors with interpolation weights.
 
-**map_position_rf** — 72 rows (`04_map_position_rf.csv`)
+**map_position_rf** — 91 rows (`04_map_position_rf.csv`)
 
 | position_id | rf_id | delta_per_bp | gamma_per_bp2 |
 | --- | --- | --- | --- |
@@ -355,17 +394,25 @@ Position -> scenario risk factors it is exposed to (engine bump-and-revalue delt
 | POS-0006 | IR.USD.SOFR.ZERO.1Y | -75.15 | 0.0063 |
 | POS-0006 | IR.USD.SOFR.ZERO.2Y | -167.19 | 0.0242 |
 
-_showing first 40 of 72 rows_
+_showing first 40 of 91 rows_
 
-**map_sensitivity_rf** — 50 rows (`04_map_sensitivity_rf.csv`)
+**map_sensitivity_rf** — 64 rows (`04_map_sensitivity_rf.csv`)
 
 | sens_source | sens_rf_key | rf_id | weight | mapping_rule |
 | --- | --- | --- | --- | --- |
 | FO | CAD.CORRA.ZERO.1Y | IR.CAD.CORRA.ZERO.1Y | 1 | REFERENCE_NAME_MAPPING |
+| FO | CAD.CORRA.ZERO.2Y | IR.CAD.CORRA.ZERO.2Y | 1 | REFERENCE_NAME_MAPPING |
 | FO | CAD.CORRA.ZERO.6M | IR.CAD.CORRA.ZERO.6M | 1 | REFERENCE_NAME_MAPPING |
 | FO | DEMO_BANK_US.SPOT | EQ.DEMO_BANK_US.SPOT | 1 | REFERENCE_NAME_MAPPING |
+| FO | DEMO_BANK_US.VOL.3M | EQ.DEMO_BANK_US.VOL.3M | 1 | REFERENCE_NAME_MAPPING |
+| FO | DEMO_BANK_US.VOL.6M | EQ.DEMO_BANK_US.VOL.6M | 1 | REFERENCE_NAME_MAPPING |
 | FO | DEMO_ENERGY_CA.SPOT | EQ.DEMO_ENERGY_CA.SPOT | 1 | REFERENCE_NAME_MAPPING |
+| FO | DEMO_ENERGY_CA.VOL.1Y | EQ.DEMO_ENERGY_CA.VOL.1Y | 1 | REFERENCE_NAME_MAPPING |
+| FO | DEMO_ENERGY_CA.VOL.2Y | EQ.DEMO_ENERGY_CA.VOL.2Y | 1 | REFERENCE_NAME_MAPPING |
 | FO | DEMO_TECH_US.SPOT | EQ.DEMO_TECH_US.SPOT | 1 | REFERENCE_NAME_MAPPING |
+| FO | DEMO_TECH_US.VOL.1M | EQ.DEMO_TECH_US.VOL.1M | 1 | REFERENCE_NAME_MAPPING |
+| FO | DEMO_TECH_US.VOL.1Y | EQ.DEMO_TECH_US.VOL.1Y | 1 | REFERENCE_NAME_MAPPING |
+| FO | DEMO_TECH_US.VOL.6M | EQ.DEMO_TECH_US.VOL.6M | 1 | REFERENCE_NAME_MAPPING |
 | FO | EUR.ESTR.ZERO.1Y | IR.EUR.ESTR.ZERO.1Y | 1 | REFERENCE_NAME_MAPPING |
 | FO | EUR.ESTR.ZERO.6M | IR.EUR.ESTR.ZERO.6M | 1 | REFERENCE_NAME_MAPPING |
 | FO | EURUSD.SPOT | FX.EURUSD.SPOT | 1 | REFERENCE_NAME_MAPPING |
@@ -388,21 +435,13 @@ _showing first 40 of 72 rows_
 | FO | USD.TSY.ZERO.6M | IR.USD.TSY.ZERO.6M | 1 | REFERENCE_NAME_MAPPING |
 | FO | USD.TSY.ZERO.7Y | IR.USD.TSY.ZERO.7Y | 1 | REFERENCE_NAME_MAPPING |
 | FO | USDCAD.SPOT | FX.USDCAD.SPOT | 1 | REFERENCE_NAME_MAPPING |
+| FRTB | EQ\|7\|DEMO_ENERGY_CA\|1Y | EQ.DEMO_ENERGY_CA.VOL.1Y | 1 | EQ_VOL_EXACT_TENOR |
+| FRTB | EQ\|7\|DEMO_ENERGY_CA\|3Y | EQ.DEMO_ENERGY_CA.VOL.2Y | 1 | EQ_VOL_EXACT_TENOR |
 | FRTB | EQ\|7\|DEMO_ENERGY_CA\|SPOT | EQ.DEMO_ENERGY_CA.SPOT | 1 | EQ_SPOT_ISSUER |
+| FRTB | EQ\|8\|DEMO_BANK_US\|0.5Y | EQ.DEMO_BANK_US.VOL.6M | 1 | EQ_VOL_EXACT_TENOR |
 | FRTB | EQ\|8\|DEMO_BANK_US\|SPOT | EQ.DEMO_BANK_US.SPOT | 1 | EQ_SPOT_ISSUER |
-| FRTB | EQ\|8\|DEMO_TECH_US\|SPOT | EQ.DEMO_TECH_US.SPOT | 1 | EQ_SPOT_ISSUER |
-| FRTB | FX\|CAD\|USDCAD\|SPOT | FX.USDCAD.SPOT | 1 | FX_SPOT_PAIR |
-| FRTB | FX\|EUR\|EURUSD\|SPOT | FX.EURUSD.SPOT | 1 | FX_SPOT_PAIR |
-| FRTB | GIRR\|CAD\|CAD_CORRA\|0.5Y | IR.CAD.CORRA.ZERO.6M | 1 | EXACT_TENOR |
-| FRTB | GIRR\|CAD\|CAD_CORRA\|1Y | IR.CAD.CORRA.ZERO.1Y | 1 | EXACT_TENOR |
-| FRTB | GIRR\|EUR\|EUR_ESTR\|0.5Y | IR.EUR.ESTR.ZERO.6M | 1 | EXACT_TENOR |
-| FRTB | GIRR\|EUR\|EUR_ESTR\|1Y | IR.EUR.ESTR.ZERO.1Y | 1 | EXACT_TENOR |
-| FRTB | GIRR\|USD\|USD_SOFR\|0.25Y | IR.USD.SOFR.ZERO.3M | 1 | EXACT_TENOR |
-| FRTB | GIRR\|USD\|USD_SOFR\|0.5Y | IR.USD.SOFR.ZERO.6M | 1 | EXACT_TENOR |
-| FRTB | GIRR\|USD\|USD_SOFR\|10Y | IR.USD.SOFR.ZERO.10Y | 1 | EXACT_TENOR |
-| FRTB | GIRR\|USD\|USD_SOFR\|1Y | IR.USD.SOFR.ZERO.1Y | 1 | EXACT_TENOR |
 
-_showing first 40 of 50 rows_
+_showing first 40 of 64 rows_
 
 **mapping_exceptions** — 0 rows (`04_mapping_exceptions.csv`)
 
@@ -411,93 +450,96 @@ _(empty)_
 
 ## Step 05: Scenario shocks in canonical units
 
-Scenario sets {'STRESS_HYPO': 19, 'SVAR_1D': 250, 'VAR_1D': 260}. Rate shocks are absolute, in bp, on zero rates; FX spot and equity shocks are relative, as a decimal return (-0.01 = EURUSD or the stock down 1%). Shown: per-factor statistics and a sample of the scenario matrix.
+Scenario sets {'STRESS_HYPO': 22, 'SVAR_1D': 250, 'VAR_1D': 260}. Rate shocks are absolute, in bp, on zero rates; FX spot and equity shocks are relative, as a decimal return (-0.01 = EURUSD or the stock down 1%); implied-vol shocks are absolute, in bp of vol (+100 = +1 vol point). Shown: per-factor statistics and a sample of the scenario matrix.
 
-**scenario_statistics** — 147 rows (`05_scenario_statistics.csv`)
+**scenario_statistics** — 192 rows (`05_scenario_statistics.csv`)
 
 | scenario_set | rf_id | n | mean_bp | std_bp | min_bp | p01_bp | p99_bp | max_bp |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| STRESS_HYPO | EQ.DEMO_BANK_US.SPOT | 19 | -0.0211 | 0.0713 | -0.3 | -0.264 | 0 | 0 |
-| STRESS_HYPO | EQ.DEMO_ENERGY_CA.SPOT | 19 | -0.0211 | 0.0713 | -0.3 | -0.264 | 0 | 0 |
-| STRESS_HYPO | EQ.DEMO_TECH_US.SPOT | 19 | -0.0211 | 0.0713 | -0.3 | -0.264 | 0 | 0 |
-| STRESS_HYPO | FX.EURUSD.SPOT | 19 | 0.0079 | 0.0629 | -0.1 | -0.082 | 0.21 | 0.25 |
-| STRESS_HYPO | FX.USDCAD.SPOT | 19 | 0.0079 | 0.0251 | 0 | 0 | 0.09 | 0.1 |
-| STRESS_HYPO | IR.CAD.CORRA.ZERO.1M | 19 | 29.2105 | 87.8329 | -100.00 | -87.4 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.EUR.ESTR.ZERO.1M | 19 | 26.5789 | 89.4901 | -100.00 | -91 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.SOFR.ZERO.1M | 19 | 30.5263 | 87.5578 | -100.00 | -87.4 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.TSY.ZERO.1M | 19 | 29.2105 | 87.8329 | -100.00 | -87.4 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.CAD.CORRA.ZERO.3M | 19 | 29.4561 | 88.1158 | -100.00 | -87.4 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.EUR.ESTR.ZERO.3M | 19 | 26.8245 | 89.7754 | -100.00 | -91 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.SOFR.ZERO.3M | 19 | 30.7719 | 87.8377 | -100.00 | -87.4 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.TSY.ZERO.3M | 19 | 29.4561 | 88.1158 | -100.00 | -87.4 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.CAD.CORRA.ZERO.6M | 19 | 29.6111 | 88.385 | -100.00 | -87.4 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.EUR.ESTR.ZERO.6M | 19 | 26.9795 | 90.0444 | -100.00 | -91 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.SOFR.ZERO.6M | 19 | 30.9269 | 88.1053 | -100.00 | -87.4 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.TSY.ZERO.6M | 19 | 29.6111 | 88.385 | -100.00 | -87.4 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.CAD.CORRA.ZERO.1Y | 19 | 29.766 | 88.7237 | -100.00 | -87.5995 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.EUR.ESTR.ZERO.1Y | 19 | 27.1344 | 90.3816 | -100.00 | -91 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.SOFR.ZERO.1Y | 19 | 31.0818 | 88.4427 | -100.00 | -87.5995 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.TSY.ZERO.1Y | 19 | 29.766 | 88.7237 | -100.00 | -87.5995 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.CAD.CORRA.ZERO.2Y | 19 | 30.5789 | 88.9439 | -100.00 | -88.6593 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.EUR.ESTR.ZERO.2Y | 19 | 27.9473 | 90.6227 | -100.00 | -91 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.SOFR.ZERO.2Y | 19 | 31.8946 | 88.6508 | -100.00 | -88.6593 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.TSY.ZERO.2Y | 19 | 30.5789 | 88.9439 | -100.00 | -88.6593 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.CAD.CORRA.ZERO.3Y | 19 | 30.6695 | 89.0187 | -100.00 | -89.2793 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.EUR.ESTR.ZERO.3Y | 19 | 28.0379 | 90.6989 | -100.00 | -91 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.SOFR.ZERO.3Y | 19 | 31.9853 | 88.7245 | -100.00 | -89.2793 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.TSY.ZERO.3Y | 19 | 30.6695 | 89.0187 | -100.00 | -89.2793 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.CAD.CORRA.ZERO.5Y | 19 | 30.7837 | 89.586 | -100.00 | -90.0604 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.EUR.ESTR.ZERO.5Y | 19 | 28.1521 | 91.2592 | -100.00 | -91 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.SOFR.ZERO.5Y | 19 | 32.0995 | 89.2918 | -100.00 | -90.0604 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.TSY.ZERO.5Y | 19 | 30.7837 | 89.586 | -100.00 | -90.0604 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.CAD.CORRA.ZERO.7Y | 19 | 29.1922 | 90.2457 | -100.00 | -90.5748 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.EUR.ESTR.ZERO.7Y | 19 | 26.5606 | 91.8588 | -100.00 | -91 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.SOFR.ZERO.7Y | 19 | 30.508 | 89.9783 | -100.00 | -90.5748 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.TSY.ZERO.7Y | 19 | 29.1922 | 90.2457 | -100.00 | -90.5748 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.CAD.CORRA.ZERO.10Y | 19 | 26.772 | 91.8352 | -100.00 | -91.1202 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.EUR.ESTR.ZERO.10Y | 19 | 24.1404 | 93.3489 | -100.00 | -91.1202 | 282.00 | 300.00 |
-| STRESS_HYPO | IR.USD.SOFR.ZERO.10Y | 19 | 28.0877 | 91.6091 | -100.00 | -91.1202 | 282.00 | 300.00 |
+| STRESS_HYPO | EQ.DEMO_BANK_US.SPOT | 22 | -0.025 | 0.08 | -0.3 | -0.28 | 0.04 | 0.05 |
+| STRESS_HYPO | EQ.DEMO_ENERGY_CA.SPOT | 22 | -0.025 | 0.08 | -0.3 | -0.28 | 0.04 | 0.05 |
+| STRESS_HYPO | EQ.DEMO_TECH_US.SPOT | 22 | -0.025 | 0.08 | -0.3 | -0.28 | 0.04 | 0.05 |
+| STRESS_HYPO | FX.EURUSD.SPOT | 22 | 0.0068 | 0.06 | -0.1 | -0.08 | 0.2 | 0.25 |
+| STRESS_HYPO | FX.USDCAD.SPOT | 22 | 0.0068 | 0.02 | 0 | 0 | 0.09 | 0.1 |
+| STRESS_HYPO | EQ.DEMO_BANK_US.VOL.1M | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | EQ.DEMO_ENERGY_CA.VOL.1M | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | EQ.DEMO_TECH_US.VOL.1M | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | IR.CAD.CORRA.ZERO.1M | 22 | 25.2273 | 81.96 | -100.00 | -85.3 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.EUR.ESTR.ZERO.1M | 22 | 22.9545 | 83.38 | -100.00 | -89.5 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.USD.SOFR.ZERO.1M | 22 | 26.3636 | 81.77 | -100.00 | -85.3 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.USD.TSY.ZERO.1M | 22 | 25.2273 | 81.96 | -100.00 | -85.3 | 279.00 | 300.00 |
+| STRESS_HYPO | EQ.DEMO_BANK_US.VOL.3M | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | EQ.DEMO_ENERGY_CA.VOL.3M | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | EQ.DEMO_TECH_US.VOL.3M | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | IR.CAD.CORRA.ZERO.3M | 22 | 25.4394 | 82.23 | -100.00 | -85.3 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.EUR.ESTR.ZERO.3M | 22 | 23.1666 | 83.65 | -100.00 | -89.5 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.USD.SOFR.ZERO.3M | 22 | 26.5757 | 82.04 | -100.00 | -85.3 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.USD.TSY.ZERO.3M | 22 | 25.4394 | 82.23 | -100.00 | -85.3 | 279.00 | 300.00 |
+| STRESS_HYPO | EQ.DEMO_BANK_US.VOL.6M | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | EQ.DEMO_ENERGY_CA.VOL.6M | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | EQ.DEMO_TECH_US.VOL.6M | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | IR.CAD.CORRA.ZERO.6M | 22 | 25.5732 | 82.49 | -100.00 | -85.3 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.EUR.ESTR.ZERO.6M | 22 | 23.3005 | 83.9 | -100.00 | -89.5 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.USD.SOFR.ZERO.6M | 22 | 26.7096 | 82.29 | -100.00 | -85.3 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.USD.TSY.ZERO.6M | 22 | 25.5732 | 82.49 | -100.00 | -85.3 | 279.00 | 300.00 |
+| STRESS_HYPO | EQ.DEMO_BANK_US.VOL.1Y | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | EQ.DEMO_ENERGY_CA.VOL.1Y | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | EQ.DEMO_TECH_US.VOL.1Y | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | IR.CAD.CORRA.ZERO.1Y | 22 | 25.707 | 82.8 | -100.00 | -85.53 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.EUR.ESTR.ZERO.1Y | 22 | 23.4343 | 84.22 | -100.00 | -89.5 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.USD.SOFR.ZERO.1Y | 22 | 26.8434 | 82.61 | -100.00 | -85.53 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.USD.TSY.ZERO.1Y | 22 | 25.707 | 82.8 | -100.00 | -85.53 | 279.00 | 300.00 |
+| STRESS_HYPO | EQ.DEMO_BANK_US.VOL.2Y | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | EQ.DEMO_ENERGY_CA.VOL.2Y | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | EQ.DEMO_TECH_US.VOL.2Y | 22 | 90.9091 | 397.50 | -500.00 | -395.00 | 1,395.00 | 1,500.00 |
+| STRESS_HYPO | IR.CAD.CORRA.ZERO.2Y | 22 | 26.409 | 83.04 | -100.00 | -86.77 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.EUR.ESTR.ZERO.2Y | 22 | 24.1363 | 84.47 | -100.00 | -89.5 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.USD.SOFR.ZERO.2Y | 22 | 27.5454 | 82.84 | -100.00 | -86.77 | 279.00 | 300.00 |
+| STRESS_HYPO | IR.USD.TSY.ZERO.2Y | 22 | 26.409 | 83.04 | -100.00 | -86.77 | 279.00 | 300.00 |
 
-_showing first 40 of 147 rows_
+_showing first 40 of 192 rows_
 
-**scenario_matrix_sample** — 27 rows (`05_scenario_matrix_sample.csv`)
+**scenario_matrix_sample** — 30 rows (`05_scenario_matrix_sample.csv`)
 
-| scenario_set | scenario_id | scenario_name | DEMO_BANK_US | DEMO_ENERGY_CA | DEMO_TECH_US | EURUSD | USDCAD | CORRA.1M | CORRA.3M | CORRA.6M | CORRA.1Y | CORRA.2Y | CORRA.3Y | CORRA.5Y | CORRA.7Y | CORRA.10Y | CORRA.20Y | CORRA.30Y | ESTR.1M | ESTR.3M | ESTR.6M | ESTR.1Y | ESTR.2Y | ESTR.3Y | ESTR.5Y | ESTR.7Y | ESTR.10Y | ESTR.20Y | ESTR.30Y | SOFR.1M | SOFR.3M | SOFR.6M | SOFR.1Y | SOFR.2Y | SOFR.3Y | SOFR.5Y | SOFR.7Y | SOFR.10Y | SOFR.20Y | SOFR.30Y | TSY.1M | TSY.3M | TSY.6M | TSY.1Y | TSY.2Y | TSY.3Y | TSY.5Y | TSY.7Y | TSY.10Y | TSY.20Y | TSY.30Y |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| VAR_1D | VAR_253 | HIST_1D_2026-11-13 | -0.003149 | -0.026755 | -0.014389 | -0.000092 | -0.002746 | -3.22 | -2.48 | 0.31 | 1.02 | 0.91 | 3.12 | 3.42 | 3.4 | 2.76 | 4.13 | 2.35 | -2.37 | -2.33 | -3.41 | -4.61 | -4.84 | -5.16 | -4.53 | -4.17 | -3.88 | -3.26 | -3.81 | -4.07 | -3.26 | -1.96 | -2.25 | -2.36 | -1.57 | 0.1 | 1.25 | 1 | 4.26 | 1.3 | -4.18 | -3.88 | -2.53 | -2.78 | -2.52 | -1.84 | -0.66 | 0.89 | 0.68 | 3.69 | 0.62 |
-| VAR_1D | VAR_254 | HIST_1D_2026-11-16 | 0.005656 | 0.026351 | 0.006855 | -0.002107 | 0.00209 | -7.04 | -6.04 | -5.9 | -5.98 | -7.8 | -6.95 | -5.76 | -4.93 | -2.33 | -1.38 | -2.49 | -0.59 | 2.4 | 4.12 | 4.61 | 6.82 | 4.94 | 6.03 | 6.51 | 7.55 | 8.91 | 6.21 | -2.3 | 0.05 | 1.23 | 1.43 | 1.14 | 0.34 | 2.17 | 3.42 | 5.08 | 7.65 | 3.71 | -4.34 | -1.38 | -0.67 | -0.26 | -0.87 | -0.74 | 0.47 | 1.65 | 3.26 | 5.62 | 2.38 |
-| VAR_1D | VAR_255 | HIST_1D_2026-11-17 | -0.002299 | 0.015686 | 0.023901 | -0.000145 | 0.001786 | -6.67 | -5.85 | -5.63 | -4.91 | -3.98 | -2.5 | -3.64 | -3.21 | -4.13 | -3.22 | -2.68 | -3.86 | -5.14 | -7 | -7.51 | -8.01 | -7.27 | -8.36 | -8.45 | -8.03 | -8.03 | -8.28 | -10.9 | -10.49 | -11.26 | -10.09 | -9.54 | -7.76 | -8.84 | -9.33 | -8.65 | -7.32 | -7.54 | -11.03 | -10.29 | -10.58 | -10.45 | -9.39 | -7.82 | -9.16 | -8.9 | -8.55 | -7.49 | -7.35 |
-| VAR_1D | VAR_256 | HIST_1D_2026-11-18 | 0.011472 | 0.008841 | -0.005418 | 0.003301 | -0.002338 | -3.13 | -3.68 | -4.18 | -6.63 | -4.51 | -5.71 | -4.98 | -2.69 | -3.73 | -2.53 | -1.79 | -0.87 | 0.17 | 0.35 | -0.17 | 0.43 | 0.15 | 0.31 | 0.87 | 1.35 | 1.13 | 0.33 | -0.4 | -1.2 | -2.04 | -4.76 | -4.01 | -4.7 | -3.4 | -2.12 | -3.32 | -2.19 | -2.38 | 0.39 | -0.45 | -1.39 | -4.07 | -2.51 | -4.01 | -2.9 | -1.5 | -2.22 | -1.33 | -1.7 |
-| VAR_1D | VAR_257 | HIST_1D_2026-11-19 | -0.005033 | -0.007427 | 0.004955 | -0.000866 | 0.001645 | -0.15 | -0.16 | 0.79 | -1.09 | 0.58 | 0.62 | -0.44 | -0.88 | -2.64 | -1.34 | -2.2 | -3.96 | -1.61 | 0.37 | 0 | 1.77 | 1.82 | 2.63 | 4.1 | 4.45 | 7.51 | 5.5 | 0.17 | 0.73 | 2.25 | 2.48 | 4.22 | 2.97 | 3.37 | 3.74 | 1.47 | 3.27 | 1.65 | -0.15 | 0.74 | 2.09 | 2.04 | 4.32 | 3.35 | 3.49 | 4.07 | 1.62 | 3.45 | 2.09 |
-| VAR_1D | VAR_258 | HIST_1D_2026-11-20 | 0.014616 | -0.002693 | 0.021819 | -0.003773 | -0.002333 | -7.25 | -6.18 | -8.15 | -8.98 | -8.65 | -8.71 | -6.7 | -6.32 | -6.61 | -5.46 | -4.12 | -0.95 | -2.11 | -3.22 | -3.25 | -2.32 | -5.43 | -2.69 | -3.2 | -2.43 | -2.03 | -1.87 | -3.61 | -3.38 | -4.33 | -6.47 | -4.61 | -5.41 | -2.67 | -2.56 | -3.15 | -1.06 | -0.28 | -4.64 | -4.28 | -5.21 | -7.36 | -5.19 | -6.38 | -3.36 | -3.51 | -3.84 | -1.77 | -1.05 |
-| VAR_1D | VAR_259 | HIST_1D_2026-11-23 | 0.006297 | 0.009605 | -0.002271 | -0.004226 | -0.002455 | 3.46 | 4.67 | 5.89 | 6.4 | 7.46 | 8.18 | 6.28 | 7.01 | 7.42 | 6.4 | 6.02 | 2.16 | 0.9 | 0.94 | 0.67 | -0.52 | -1.39 | -2.33 | -1.66 | -0.82 | -1.26 | -0.8 | 4.43 | 5.19 | 8.76 | 9.15 | 9.67 | 9.77 | 8.25 | 10.19 | 10.49 | 10.97 | 10.5 | 4.51 | 5.09 | 8.66 | 9.58 | 10.03 | 9.61 | 8.47 | 10.88 | 11.13 | 11.76 | 11.33 |
-| VAR_1D | VAR_260 | HIST_1D_2026-11-24 | -0.010597 | -0.016318 | 0.005916 | -0.001927 | 0.005888 | 1.43 | 0.46 | 0.41 | 1.52 | 1.54 | 1.42 | 1.56 | 2.74 | 1.92 | 1.55 | 1.24 | 4.49 | 3.72 | 3.55 | 2.82 | 2.44 | 0.95 | 1.49 | 2.64 | 2.53 | 1.24 | 0.62 | -2.01 | -0.93 | -0.86 | 0.69 | 1.09 | 1.31 | 3.14 | 4.36 | 4.58 | 3.74 | 5.5 | -1.51 | -0.37 | -0.57 | 1.08 | 1.49 | 1.93 | 3.59 | 4.26 | 5.13 | 4.4 | 6.19 |
-| STRESS_HYPO | HYP_001 | PARALLEL_UP_10BP | 0 | 0 | 0 | 0 | 0 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 |
-| STRESS_HYPO | HYP_002 | PARALLEL_UP_25BP | 0 | 0 | 0 | 0 | 0 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 |
-| STRESS_HYPO | HYP_003 | PARALLEL_DOWN_15BP | 0 | 0 | 0 | 0 | 0 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 |
-| STRESS_HYPO | HYP_004 | PARALLEL_DOWN_30BP | 0 | 0 | 0 | 0 | 0 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 |
-| STRESS_HYPO | HYP_005 | PARALLEL_UP_100BP | 0 | 0 | 0 | 0 | 0 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 |
-| STRESS_HYPO | HYP_006 | PARALLEL_DOWN_100BP | 0 | 0 | 0 | 0 | 0 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 |
-| STRESS_HYPO | HYP_007 | PARALLEL_UP_200BP | 0 | 0 | 0 | 0 | 0 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 |
-| STRESS_HYPO | HYP_008 | PARALLEL_UP_300BP_BEYOND_GRID | 0 | 0 | 0 | 0 | 0 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 |
-| STRESS_HYPO | HYP_009 | BEAR_STEEPENER_25_100 | 0 | 0 | 0 | 0 | 0 | 25 | 39 | 47.83 | 56.66 | 65.49 | 70.66 | 77.17 | 81.46 | 86 | 94.83 | 100.00 | 25 | 39 | 47.83 | 56.66 | 65.49 | 70.66 | 77.17 | 81.46 | 86 | 94.83 | 100.00 | 25 | 39 | 47.83 | 56.66 | 65.49 | 70.66 | 77.17 | 81.46 | 86 | 94.83 | 100.00 | 25 | 39 | 47.83 | 56.66 | 65.49 | 70.66 | 77.17 | 81.46 | 86 | 94.83 | 100.00 |
-| STRESS_HYPO | HYP_010 | BULL_FLATTENER_10_60 | 0 | 0 | 0 | 0 | 0 | -10 | -19.33 | -25.22 | -31.11 | -37 | -40.44 | -44.78 | -47.64 | -50.67 | -56.56 | -60 | -10 | -19.33 | -25.22 | -31.11 | -37 | -40.44 | -44.78 | -47.64 | -50.67 | -56.56 | -60 | -10 | -19.33 | -25.22 | -31.11 | -37 | -40.44 | -44.78 | -47.64 | -50.67 | -56.56 | -60 | -10 | -19.33 | -25.22 | -31.11 | -37 | -40.44 | -44.78 | -47.64 | -50.67 | -56.56 | -60 |
-| STRESS_HYPO | HYP_011 | TWIST_2S10S_50 | 0 | 0 | 0 | 0 | 0 | 50 | 50 | 50 | 50 | 50 | 37.5 | 12.5 | -12.5 | -50 | -50 | -50 | 50 | 50 | 50 | 50 | 50 | 37.5 | 12.5 | -12.5 | -50 | -50 | -50 | 50 | 50 | 50 | 50 | 50 | 37.5 | 12.5 | -12.5 | -50 | -50 | -50 | 50 | 50 | 50 | 50 | 50 | 37.5 | 12.5 | -12.5 | -50 | -50 | -50 |
-| STRESS_HYPO | HYP_012 | BELLY_UP_50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12.5 | 25 | 50 | 43.33 | 33.33 | 0 | 0 | 0 | 0 | 0 | 0 | 12.5 | 25 | 50 | 43.33 | 33.33 | 0 | 0 | 0 | 0 | 0 | 0 | 12.5 | 25 | 50 | 43.33 | 33.33 | 0 | 0 | 0 | 0 | 0 | 0 | 12.5 | 25 | 50 | 43.33 | 33.33 | 0 | 0 |
-| STRESS_HYPO | HYP_013 | SOFR_UP_25BP_TSY_UNCHANGED_BASIS | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| STRESS_HYPO | HYP_014 | EURUSD_DOWN_10PCT | 0 | 0 | 0 | -0.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| STRESS_HYPO | HYP_015 | EURUSD_UP_25PCT_BEYOND_GRID | 0 | 0 | 0 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| STRESS_HYPO | HYP_016 | EUR_DOWN_50BP_USD_UNCHANGED | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | -50 | -50 | -50 | -50 | -50 | -50 | -50 | -50 | -50 | -50 | -50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| STRESS_HYPO | HYP_017 | USDCAD_UP_10PCT_CAD_WEAKER | 0 | 0 | 0 | 0 | 0.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| STRESS_HYPO | HYP_018 | EQUITY_CRASH_DOWN_30PCT_BEYOND_GRID | -0.3 | -0.3 | -0.3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| STRESS_HYPO | HYP_019 | EQUITY_DOWN_10PCT_USDCAD_UP_5PCT | -0.1 | -0.1 | -0.1 | 0 | 0.05 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| scenario_set | scenario_id | scenario_name | DEMO_BANK_US | DEMO_BANK_US.VOL.1M | DEMO_BANK_US.VOL.3M | DEMO_BANK_US.VOL.6M | DEMO_BANK_US.VOL.1Y | DEMO_BANK_US.VOL.2Y | DEMO_ENERGY_CA | DEMO_ENERGY_CA.VOL.1M | DEMO_ENERGY_CA.VOL.3M | DEMO_ENERGY_CA.VOL.6M | DEMO_ENERGY_CA.VOL.1Y | DEMO_ENERGY_CA.VOL.2Y | DEMO_TECH_US | DEMO_TECH_US.VOL.1M | DEMO_TECH_US.VOL.3M | DEMO_TECH_US.VOL.6M | DEMO_TECH_US.VOL.1Y | DEMO_TECH_US.VOL.2Y | EURUSD | USDCAD | CORRA.1M | CORRA.3M | CORRA.6M | CORRA.1Y | CORRA.2Y | CORRA.3Y | CORRA.5Y | CORRA.7Y | CORRA.10Y | CORRA.20Y | CORRA.30Y | ESTR.1M | ESTR.3M | ESTR.6M | ESTR.1Y | ESTR.2Y | ESTR.3Y | ESTR.5Y | ESTR.7Y | ESTR.10Y | ESTR.20Y | ESTR.30Y | SOFR.1M | SOFR.3M | SOFR.6M | SOFR.1Y | SOFR.2Y | SOFR.3Y | SOFR.5Y | SOFR.7Y | SOFR.10Y | SOFR.20Y | SOFR.30Y | TSY.1M | TSY.3M | TSY.6M | TSY.1Y | TSY.2Y | TSY.3Y | TSY.5Y | TSY.7Y | TSY.10Y | TSY.20Y | TSY.30Y |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| VAR_1D | VAR_253 | HIST_1D_2026-11-13 | -0.003149 | -15.08 | 13.83 | 2.65 | -1.95 | 40.73 | -0.026755 | 131.55 | 104.18 | 51.84 | 37.84 | 66.98 | -0.014389 | 61.96 | 53.08 | 28.23 | 10.19 | 47.47 | -0.000092 | -0.002746 | -3.22 | -2.48 | 0.31 | 1.02 | 0.91 | 3.12 | 3.42 | 3.4 | 2.76 | 4.13 | 2.35 | -2.37 | -2.33 | -3.41 | -4.61 | -4.84 | -5.16 | -4.53 | -4.17 | -3.88 | -3.26 | -3.81 | -4.07 | -3.26 | -1.96 | -2.25 | -2.36 | -1.57 | 0.1 | 1.25 | 1 | 4.26 | 1.3 | -4.18 | -3.88 | -2.53 | -2.78 | -2.52 | -1.84 | -0.66 | 0.89 | 0.68 | 3.69 | 0.62 |
+| VAR_1D | VAR_254 | HIST_1D_2026-11-16 | 0.005656 | -90.12 | -109.28 | -90.93 | -57.36 | -48.61 | 0.026351 | -206.01 | -167.28 | -152.80 | -91.08 | -81.69 | 0.006855 | -119.95 | -73.88 | -65.3 | -88.29 | -43.29 | -0.002107 | 0.00209 | -7.04 | -6.04 | -5.9 | -5.98 | -7.8 | -6.95 | -5.76 | -4.93 | -2.33 | -1.38 | -2.49 | -0.59 | 2.4 | 4.12 | 4.61 | 6.82 | 4.94 | 6.03 | 6.51 | 7.55 | 8.91 | 6.21 | -2.3 | 0.05 | 1.23 | 1.43 | 1.14 | 0.34 | 2.17 | 3.42 | 5.08 | 7.65 | 3.71 | -4.34 | -1.38 | -0.67 | -0.26 | -0.87 | -0.74 | 0.47 | 1.65 | 3.26 | 5.62 | 2.38 |
+| VAR_1D | VAR_255 | HIST_1D_2026-11-17 | -0.002299 | -160.79 | -125.91 | -93.39 | -48.3 | -79.42 | 0.015686 | -209.21 | -213.85 | -194.65 | -115.60 | -96.52 | 0.023901 | -255.16 | -235.19 | -170.21 | -150.09 | -103.45 | -0.000145 | 0.001786 | -6.67 | -5.85 | -5.63 | -4.91 | -3.98 | -2.5 | -3.64 | -3.21 | -4.13 | -3.22 | -2.68 | -3.86 | -5.14 | -7 | -7.51 | -8.01 | -7.27 | -8.36 | -8.45 | -8.03 | -8.03 | -8.28 | -10.9 | -10.49 | -11.26 | -10.09 | -9.54 | -7.76 | -8.84 | -9.33 | -8.65 | -7.32 | -7.54 | -11.03 | -10.29 | -10.58 | -10.45 | -9.39 | -7.82 | -9.16 | -8.9 | -8.55 | -7.49 | -7.35 |
+| VAR_1D | VAR_256 | HIST_1D_2026-11-18 | 0.011472 | -71.14 | -51.86 | -60.69 | -73.51 | 4.47 | 0.008841 | -60.12 | -80.37 | -85.37 | -40.87 | -38.06 | -0.005418 | 1.92 | 19.52 | 1.75 | 19.63 | -2.16 | 0.003301 | -0.002338 | -3.13 | -3.68 | -4.18 | -6.63 | -4.51 | -5.71 | -4.98 | -2.69 | -3.73 | -2.53 | -1.79 | -0.87 | 0.17 | 0.35 | -0.17 | 0.43 | 0.15 | 0.31 | 0.87 | 1.35 | 1.13 | 0.33 | -0.4 | -1.2 | -2.04 | -4.76 | -4.01 | -4.7 | -3.4 | -2.12 | -3.32 | -2.19 | -2.38 | 0.39 | -0.45 | -1.39 | -4.07 | -2.51 | -4.01 | -2.9 | -1.5 | -2.22 | -1.33 | -1.7 |
+| VAR_1D | VAR_257 | HIST_1D_2026-11-19 | -0.005033 | -55.14 | -49.67 | -13.34 | -40.16 | 13.43 | -0.007427 | -28.32 | -28.67 | -17.34 | -25 | -15.34 | 0.004955 | -105.98 | -104.06 | -44.47 | -2.25 | -4.81 | -0.000866 | 0.001645 | -0.15 | -0.16 | 0.79 | -1.09 | 0.58 | 0.62 | -0.44 | -0.88 | -2.64 | -1.34 | -2.2 | -3.96 | -1.61 | 0.37 | 0 | 1.77 | 1.82 | 2.63 | 4.1 | 4.45 | 7.51 | 5.5 | 0.17 | 0.73 | 2.25 | 2.48 | 4.22 | 2.97 | 3.37 | 3.74 | 1.47 | 3.27 | 1.65 | -0.15 | 0.74 | 2.09 | 2.04 | 4.32 | 3.35 | 3.49 | 4.07 | 1.62 | 3.45 | 2.09 |
+| VAR_1D | VAR_258 | HIST_1D_2026-11-20 | 0.014616 | 9.17 | 9.06 | 4.11 | -9.09 | 2.17 | -0.002693 | 115.78 | 95.19 | 67.06 | 51.39 | 36.3 | 0.021819 | -21.04 | -17.71 | -21.78 | 72.15 | -4 | -0.003773 | -0.002333 | -7.25 | -6.18 | -8.15 | -8.98 | -8.65 | -8.71 | -6.7 | -6.32 | -6.61 | -5.46 | -4.12 | -0.95 | -2.11 | -3.22 | -3.25 | -2.32 | -5.43 | -2.69 | -3.2 | -2.43 | -2.03 | -1.87 | -3.61 | -3.38 | -4.33 | -6.47 | -4.61 | -5.41 | -2.67 | -2.56 | -3.15 | -1.06 | -0.28 | -4.64 | -4.28 | -5.21 | -7.36 | -5.19 | -6.38 | -3.36 | -3.51 | -3.84 | -1.77 | -1.05 |
+| VAR_1D | VAR_259 | HIST_1D_2026-11-23 | 0.006297 | -84.98 | -66.04 | -20.48 | 5.99 | 9.48 | 0.009605 | -102.05 | -74.33 | -56.01 | -73.32 | -78.55 | -0.002271 | -24.07 | 3.03 | -52.38 | -2.02 | -9.83 | -0.004226 | -0.002455 | 3.46 | 4.67 | 5.89 | 6.4 | 7.46 | 8.18 | 6.28 | 7.01 | 7.42 | 6.4 | 6.02 | 2.16 | 0.9 | 0.94 | 0.67 | -0.52 | -1.39 | -2.33 | -1.66 | -0.82 | -1.26 | -0.8 | 4.43 | 5.19 | 8.76 | 9.15 | 9.67 | 9.77 | 8.25 | 10.19 | 10.49 | 10.97 | 10.5 | 4.51 | 5.09 | 8.66 | 9.58 | 10.03 | 9.61 | 8.47 | 10.88 | 11.13 | 11.76 | 11.33 |
+| VAR_1D | VAR_260 | HIST_1D_2026-11-24 | -0.010597 | 17.21 | 30.71 | 40 | 10.54 | 21.08 | -0.016318 | 37.76 | 79.09 | 54.08 | 18.62 | 31.75 | 0.005916 | -45.76 | -11.91 | -42.57 | -69.58 | -8.69 | -0.001927 | 0.005888 | 1.43 | 0.46 | 0.41 | 1.52 | 1.54 | 1.42 | 1.56 | 2.74 | 1.92 | 1.55 | 1.24 | 4.49 | 3.72 | 3.55 | 2.82 | 2.44 | 0.95 | 1.49 | 2.64 | 2.53 | 1.24 | 0.62 | -2.01 | -0.93 | -0.86 | 0.69 | 1.09 | 1.31 | 3.14 | 4.36 | 4.58 | 3.74 | 5.5 | -1.51 | -0.37 | -0.57 | 1.08 | 1.49 | 1.93 | 3.59 | 4.26 | 5.13 | 4.4 | 6.19 |
+| STRESS_HYPO | HYP_001 | PARALLEL_UP_10BP | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 |
+| STRESS_HYPO | HYP_002 | PARALLEL_UP_25BP | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 |
+| STRESS_HYPO | HYP_003 | PARALLEL_DOWN_15BP | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 | -15 |
+| STRESS_HYPO | HYP_004 | PARALLEL_DOWN_30BP | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 | -30 |
+| STRESS_HYPO | HYP_005 | PARALLEL_UP_100BP | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 | 100.00 |
+| STRESS_HYPO | HYP_006 | PARALLEL_DOWN_100BP | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 | -100.00 |
+| STRESS_HYPO | HYP_007 | PARALLEL_UP_200BP | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 | 200.00 |
+| STRESS_HYPO | HYP_008 | PARALLEL_UP_300BP_BEYOND_GRID | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 | 300.00 |
+| STRESS_HYPO | HYP_009 | BEAR_STEEPENER_25_100 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 39 | 47.83 | 56.66 | 65.49 | 70.66 | 77.17 | 81.46 | 86 | 94.83 | 100.00 | 25 | 39 | 47.83 | 56.66 | 65.49 | 70.66 | 77.17 | 81.46 | 86 | 94.83 | 100.00 | 25 | 39 | 47.83 | 56.66 | 65.49 | 70.66 | 77.17 | 81.46 | 86 | 94.83 | 100.00 | 25 | 39 | 47.83 | 56.66 | 65.49 | 70.66 | 77.17 | 81.46 | 86 | 94.83 | 100.00 |
+| STRESS_HYPO | HYP_010 | BULL_FLATTENER_10_60 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | -10 | -19.33 | -25.22 | -31.11 | -37 | -40.44 | -44.78 | -47.64 | -50.67 | -56.56 | -60 | -10 | -19.33 | -25.22 | -31.11 | -37 | -40.44 | -44.78 | -47.64 | -50.67 | -56.56 | -60 | -10 | -19.33 | -25.22 | -31.11 | -37 | -40.44 | -44.78 | -47.64 | -50.67 | -56.56 | -60 | -10 | -19.33 | -25.22 | -31.11 | -37 | -40.44 | -44.78 | -47.64 | -50.67 | -56.56 | -60 |
+| STRESS_HYPO | HYP_011 | TWIST_2S10S_50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 50 | 50 | 50 | 50 | 50 | 37.5 | 12.5 | -12.5 | -50 | -50 | -50 | 50 | 50 | 50 | 50 | 50 | 37.5 | 12.5 | -12.5 | -50 | -50 | -50 | 50 | 50 | 50 | 50 | 50 | 37.5 | 12.5 | -12.5 | -50 | -50 | -50 | 50 | 50 | 50 | 50 | 50 | 37.5 | 12.5 | -12.5 | -50 | -50 | -50 |
+| STRESS_HYPO | HYP_012 | BELLY_UP_50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12.5 | 25 | 50 | 43.33 | 33.33 | 0 | 0 | 0 | 0 | 0 | 0 | 12.5 | 25 | 50 | 43.33 | 33.33 | 0 | 0 | 0 | 0 | 0 | 0 | 12.5 | 25 | 50 | 43.33 | 33.33 | 0 | 0 | 0 | 0 | 0 | 0 | 12.5 | 25 | 50 | 43.33 | 33.33 | 0 | 0 |
+| STRESS_HYPO | HYP_013 | SOFR_UP_25BP_TSY_UNCHANGED_BASIS | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| STRESS_HYPO | HYP_014 | EURUSD_DOWN_10PCT | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | -0.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| STRESS_HYPO | HYP_015 | EURUSD_UP_25PCT_BEYOND_GRID | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| STRESS_HYPO | HYP_016 | EUR_DOWN_50BP_USD_UNCHANGED | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | -50 | -50 | -50 | -50 | -50 | -50 | -50 | -50 | -50 | -50 | -50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| STRESS_HYPO | HYP_017 | USDCAD_UP_10PCT_CAD_WEAKER | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| STRESS_HYPO | HYP_018 | EQUITY_CRASH_DOWN_30PCT_BEYOND_GRID | -0.3 | 0 | 0 | 0 | 0 | 0 | -0.3 | 0 | 0 | 0 | 0 | 0 | -0.3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| STRESS_HYPO | HYP_019 | EQUITY_DOWN_10PCT_USDCAD_UP_5PCT | -0.1 | 0 | 0 | 0 | 0 | 0 | -0.1 | 0 | 0 | 0 | 0 | 0 | -0.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0.05 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| STRESS_HYPO | HYP_020 | EQUITY_DOWN_20PCT_VOL_UP_15PTS | -0.2 | 1,500.00 | 1,500.00 | 1,500.00 | 1,500.00 | 1,500.00 | -0.2 | 1,500.00 | 1,500.00 | 1,500.00 | 1,500.00 | 1,500.00 | -0.2 | 1,500.00 | 1,500.00 | 1,500.00 | 1,500.00 | 1,500.00 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| STRESS_HYPO | HYP_021 | VOL_UP_10PTS_EQUITY_UNCHANGED | 0 | 1,000.00 | 1,000.00 | 1,000.00 | 1,000.00 | 1,000.00 | 0 | 1,000.00 | 1,000.00 | 1,000.00 | 1,000.00 | 1,000.00 | 0 | 1,000.00 | 1,000.00 | 1,000.00 | 1,000.00 | 1,000.00 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| STRESS_HYPO | HYP_022 | EQUITY_UP_5PCT_VOL_DOWN_5PTS | 0.05 | -500.00 | -500.00 | -500.00 | -500.00 | -500.00 | 0.05 | -500.00 | -500.00 | -500.00 | -500.00 | -500.00 | 0.05 | -500.00 | -500.00 | -500.00 | -500.00 | -500.00 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 
 ## Step 06: Sensitivities: unit conversion and reconciliation
 
-FRTB GIRR delta (per unit of rate, MAR21.19) and FO DV01 (positive = loss) are converted to one convention: dPV per +1bp; FRTB FX delta (per unit relative move, MAR21.24; equity delta, MAR21.25) and FO FX / equity delta (per 1%) to dPV per unit relative move. Each feed is then reconciled with the engine's own bump-and-revalue numbers. A BREAK means the feed disagrees with the engine by more than tolerance (one FO value is deliberately stale in the sample data).
+FRTB GIRR delta (per unit of rate, MAR21.19) and FO DV01 (positive = loss) are converted to one convention: dPV per +1bp; FRTB FX delta (per unit relative move, MAR21.24; equity delta, MAR21.21) and FO FX / equity delta (per 1%) to dPV per unit relative move; FRTB equity vega (vega x implied vol, MAR21.25) and FO vega (per vol point) to dPV per +1bp of vol. Each feed is then reconciled with the engine's own bump-and-revalue numbers. A BREAK means the feed disagrees with the engine by more than tolerance (one FO value is deliberately stale in the sample data).
 
-**sensitivities_canonical** — 208 rows (`06_sensitivities_canonical.csv`)
+**sensitivities_canonical** — 264 rows (`06_sensitivities_canonical.csv`)
 
 | position_id | trade_id | sens_source | sens_rf_key | measure | value_canonical | sensitivity_type | sensitivity_value | unit |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -562,9 +604,9 @@ FRTB GIRR delta (per unit of rate, MAR21.19) and FO DV01 (positive = loss) are c
 | POS-0004 | TRD-FRN-0004 | FO | USD.SOFR.ZERO.6M | DELTA | -1.46 | DV01 | 1.46 | USD_PER_BP_LOSS_POSITIVE |
 | POS-0004 | TRD-FRN-0004 | FO | USD.SOFR.ZERO.1M | GAMMA | 0 | GAMMA | 0 | USD_PER_BP2 |
 
-_showing first 60 of 208 rows_
+_showing first 60 of 264 rows_
 
-**sensitivity_reconciliation** — 208 rows (`06_sensitivity_reconciliation.csv`)
+**sensitivity_reconciliation** — 264 rows (`06_sensitivity_reconciliation.csv`)
 
 | position_id | comparison | risk_factor | measure | source_value | engine_value | diff | rel_diff | tolerance | status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -629,7 +671,7 @@ _showing first 60 of 208 rows_
 | POS-0004 | FO_vs_ENGINE | IR.USD.SOFR.ZERO.6M | DELTA | -1.46 | -1.46 | 0.0024 | 0.001611 | 0.5 | PASS |
 | POS-0004 | FO_vs_ENGINE | IR.USD.SOFR.ZERO.1M | GAMMA | 0 | 0 | 0 | 0.000187 | 0.005 | PASS |
 
-_showing first 60 of 208 rows_
+_showing first 60 of 264 rows_
 
 
 ## Step 07: Pre-computed revaluation tables (grid and ladders)
@@ -707,14 +749,14 @@ Computed once per day by full revaluation, then re-used for every scenario set. 
 
 Long format: position_id, scenario_set, scenario_id, method, pnl. Validation checks that every valid position has a complete vector for every method and scenario set.
 
-**vector_validation** — 168 rows (`08_vector_validation.csv`)
+**vector_validation** — 216 rows (`08_vector_validation.csv`)
 
 | position_id | method | scenario_set | n | n_distinct | n_bad | expected | status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| POS-0001 | FULL_REVALUATION | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
-| POS-0001 | GRID | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
-| POS-0001 | LADDER | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
-| POS-0001 | TAYLOR | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
+| POS-0001 | FULL_REVALUATION | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
+| POS-0001 | GRID | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
+| POS-0001 | LADDER | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
+| POS-0001 | TAYLOR | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
 | POS-0001 | FULL_REVALUATION | SVAR_1D | 250 | 250 | 0 | 250 | PASS |
 | POS-0001 | GRID | SVAR_1D | 250 | 250 | 0 | 250 | PASS |
 | POS-0001 | LADDER | SVAR_1D | 250 | 250 | 0 | 250 | PASS |
@@ -723,10 +765,10 @@ Long format: position_id, scenario_set, scenario_id, method, pnl. Validation che
 | POS-0001 | GRID | VAR_1D | 260 | 260 | 0 | 260 | PASS |
 | POS-0001 | LADDER | VAR_1D | 260 | 260 | 0 | 260 | PASS |
 | POS-0001 | TAYLOR | VAR_1D | 260 | 260 | 0 | 260 | PASS |
-| POS-0002 | FULL_REVALUATION | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
-| POS-0002 | GRID | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
-| POS-0002 | LADDER | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
-| POS-0002 | TAYLOR | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
+| POS-0002 | FULL_REVALUATION | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
+| POS-0002 | GRID | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
+| POS-0002 | LADDER | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
+| POS-0002 | TAYLOR | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
 | POS-0002 | FULL_REVALUATION | SVAR_1D | 250 | 250 | 0 | 250 | PASS |
 | POS-0002 | GRID | SVAR_1D | 250 | 250 | 0 | 250 | PASS |
 | POS-0002 | LADDER | SVAR_1D | 250 | 250 | 0 | 250 | PASS |
@@ -735,10 +777,10 @@ Long format: position_id, scenario_set, scenario_id, method, pnl. Validation che
 | POS-0002 | GRID | VAR_1D | 260 | 260 | 0 | 260 | PASS |
 | POS-0002 | LADDER | VAR_1D | 260 | 260 | 0 | 260 | PASS |
 | POS-0002 | TAYLOR | VAR_1D | 260 | 260 | 0 | 260 | PASS |
-| POS-0003 | FULL_REVALUATION | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
-| POS-0003 | GRID | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
-| POS-0003 | LADDER | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
-| POS-0003 | TAYLOR | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
+| POS-0003 | FULL_REVALUATION | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
+| POS-0003 | GRID | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
+| POS-0003 | LADDER | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
+| POS-0003 | TAYLOR | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
 | POS-0003 | FULL_REVALUATION | SVAR_1D | 250 | 250 | 0 | 250 | PASS |
 | POS-0003 | GRID | SVAR_1D | 250 | 250 | 0 | 250 | PASS |
 | POS-0003 | LADDER | SVAR_1D | 250 | 250 | 0 | 250 | PASS |
@@ -747,12 +789,12 @@ Long format: position_id, scenario_set, scenario_id, method, pnl. Validation che
 | POS-0003 | GRID | VAR_1D | 260 | 260 | 0 | 260 | PASS |
 | POS-0003 | LADDER | VAR_1D | 260 | 260 | 0 | 260 | PASS |
 | POS-0003 | TAYLOR | VAR_1D | 260 | 260 | 0 | 260 | PASS |
-| POS-0004 | FULL_REVALUATION | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
-| POS-0004 | GRID | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
-| POS-0004 | LADDER | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
-| POS-0004 | TAYLOR | STRESS_HYPO | 19 | 19 | 0 | 19 | PASS |
+| POS-0004 | FULL_REVALUATION | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
+| POS-0004 | GRID | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
+| POS-0004 | LADDER | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
+| POS-0004 | TAYLOR | STRESS_HYPO | 22 | 22 | 0 | 22 | PASS |
 
-_showing first 40 of 168 rows_
+_showing first 40 of 216 rows_
 
 **pnl_vectors_POS-0001** — 18 rows (`08_pnl_vectors_POS-0001.csv`)
 
@@ -782,7 +824,7 @@ _showing first 40 of 168 rows_
 
 Vectors are summed scenario-by-scenario up the hierarchy ['POSITION', 'BOOK', 'DESK', 'PORTFOLIO']; VaR is taken on the summed vector (KTH_WORST, 99%, 1-day; 10-day shown with sqrt(10) scaling). Diversification = sum of position VaRs - portfolio VaR.
 
-**risk_measures** — 200 rows (`09_risk_measures.csv`)
+**risk_measures** — 248 rows (`09_risk_measures.csv`)
 
 | level | node | method | scenario_set | n_scenarios | var_1d | var_10d_sqrt_scaled | es_1d | worst_loss | mean_pnl | std_pnl | var_scenario_id | var_scenario_date |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -842,49 +884,52 @@ Vectors are summed scenario-by-scenario up the hierarchy ['POSITION', 'BOOK', 'D
 | POSITION | POS-0014 | GRID | SVAR_1D | 250 | 292,625.74 | 925,363.83 | 298,157.29 | 473,058.16 | -6,116.85 | 104,158.55 | SVAR_225 | 2023-01-23 |
 | POSITION | POS-0014 | LADDER | SVAR_1D | 250 | 292,682.95 | 925,544.76 | 298,506.21 | 473,693.92 | -6,176.71 | 104,147.56 | SVAR_225 | 2023-01-23 |
 | POSITION | POS-0014 | TAYLOR | SVAR_1D | 250 | 292,682.79 | 925,544.24 | 298,485.82 | 473,686.05 | -6,251.59 | 104,087.58 | SVAR_225 | 2023-01-23 |
-| BOOK | EQUITY_BOOK_G | FULL_REVALUATION | SVAR_1D | 250 | 597,559.37 | 1,889,648.64 | 612,197.33 | 807,537.22 | 1,063.32 | 265,440.99 | SVAR_180 | 2022-11-15 |
-| BOOK | EQUITY_BOOK_G | GRID | SVAR_1D | 250 | 597,493.64 | 1,889,440.80 | 612,121.82 | 807,448.42 | 1,126.86 | 265,442.55 | SVAR_180 | 2022-11-15 |
-| BOOK | EQUITY_BOOK_G | LADDER | SVAR_1D | 250 | 597,029.82 | 1,887,974.06 | 612,087.12 | 806,577.04 | 1,067.00 | 265,456.25 | SVAR_180 | 2022-11-15 |
-| BOOK | EQUITY_BOOK_G | TAYLOR | SVAR_1D | 250 | 597,184.87 | 1,888,464.37 | 612,098.21 | 806,811.08 | 992.12 | 265,418.91 | SVAR_180 | 2022-11-15 |
+| POSITION | POS-0015 | FULL_REVALUATION | SVAR_1D | 250 | 167,220.81 | 528,798.62 | 157,285.87 | 189,938.19 | 5,525.89 | 81,726.87 | SVAR_063 | 2022-05-26 |
+| POSITION | POS-0015 | GRID | SVAR_1D | 250 | 166,931.82 | 527,884.75 | 156,669.39 | 189,406.87 | 5,714.36 | 81,795.17 | SVAR_063 | 2022-05-26 |
+| POSITION | POS-0015 | LADDER | SVAR_1D | 250 | 161,248.96 | 509,913.98 | 152,043.62 | 186,928.98 | 6,234.44 | 80,866.70 | SVAR_063 | 2022-05-26 |
+| POSITION | POS-0015 | TAYLOR | SVAR_1D | 250 | 166,297.31 | 525,878.28 | 156,891.18 | 191,948.13 | 6,212.34 | 83,049.11 | SVAR_063 | 2022-05-26 |
 
-_showing first 60 of 200 rows_
+_showing first 60 of 248 rows_
 
 **diversification** — 8 rows (`09_diversification.csv`)
 
 | method | scenario_set | sum_of_position_var_1d | portfolio_var_1d | diversification_benefit | diversification_pct |
 | --- | --- | --- | --- | --- | --- |
-| FULL_REVALUATION | SVAR_1D | 2,770,391.37 | 742,530.44 | 2,027,860.94 | 0.731976 |
-| GRID | SVAR_1D | 2,770,581.86 | 742,250.91 | 2,028,330.95 | 0.732096 |
-| LADDER | SVAR_1D | 2,770,993.89 | 741,403.70 | 2,029,590.19 | 0.732441 |
-| TAYLOR | SVAR_1D | 2,772,305.47 | 740,493.06 | 2,031,812.41 | 0.732896 |
-| FULL_REVALUATION | VAR_1D | 1,506,259.52 | 410,600.68 | 1,095,658.84 | 0.727404 |
-| GRID | VAR_1D | 1,506,111.22 | 410,391.70 | 1,095,719.52 | 0.727516 |
-| LADDER | VAR_1D | 1,507,187.07 | 410,545.93 | 1,096,641.14 | 0.727608 |
-| TAYLOR | VAR_1D | 1,506,496.37 | 409,333.13 | 1,097,163.25 | 0.728288 |
+| FULL_REVALUATION | SVAR_1D | 3,240,096.47 | 788,254.48 | 2,451,841.98 | 0.756719 |
+| GRID | SVAR_1D | 3,241,412.84 | 788,336.09 | 2,453,076.75 | 0.756792 |
+| LADDER | SVAR_1D | 3,235,732.43 | 791,932.14 | 2,443,800.28 | 0.755254 |
+| TAYLOR | SVAR_1D | 3,260,349.18 | 786,323.26 | 2,474,025.91 | 0.758822 |
+| FULL_REVALUATION | VAR_1D | 1,808,204.01 | 481,669.73 | 1,326,534.29 | 0.73362 |
+| GRID | VAR_1D | 1,809,161.48 | 481,017.45 | 1,328,144.03 | 0.734121 |
+| LADDER | VAR_1D | 1,807,361.34 | 482,003.52 | 1,325,357.82 | 0.733311 |
+| TAYLOR | VAR_1D | 1,814,378.70 | 480,587.39 | 1,333,791.32 | 0.735123 |
 
-**stress_results** — 285 rows (`09_stress_results.csv`)
+**stress_results** — 418 rows (`09_stress_results.csv`)
 
 | level | node | scenario_id | scenario_name | FULL_REVALUATION | TAYLOR | GRID | LADDER |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| PORTFOLIO | ALL | HYP_001 | PARALLEL_UP_10BP | -102,661.11 | -102,779.95 | -102,661.11 | -102,767.64 |
-| PORTFOLIO | ALL | HYP_002 | PARALLEL_UP_25BP | -256,610.00 | -257,315.24 | -256,610.37 | -257,299.21 |
-| PORTFOLIO | ALL | HYP_003 | PARALLEL_DOWN_15BP | 154,024.43 | 153,804.58 | 154,022.05 | 153,759.80 |
-| PORTFOLIO | ALL | HYP_004 | PARALLEL_DOWN_30BP | 308,075.92 | 307,170.74 | 308,075.92 | 307,118.16 |
-| PORTFOLIO | ALL | HYP_005 | PARALLEL_UP_100BP | -1,025,150.87 | -1,036,567.94 | -1,025,150.87 | -1,035,822.07 |
-| PORTFOLIO | ALL | HYP_006 | PARALLEL_DOWN_100BP | 1,026,919.75 | 1,017,082.61 | 1,026,919.75 | 1,016,302.55 |
-| PORTFOLIO | ALL | HYP_007 | PARALLEL_UP_200BP | -2,044,759.93 | -2,092,621.21 | -2,044,759.93 | -2,087,483.23 |
-| PORTFOLIO | ALL | HYP_008 | PARALLEL_UP_300BP_BEYOND_GRID | -3,055,554.63 | -3,168,159.82 | -3,057,373.29 | -3,148,929.42 |
-| PORTFOLIO | ALL | HYP_009 | BEAR_STEEPENER_25_100 | -713,699.77 | -717,624.85 | -714,274.69 | -718,223.51 |
-| PORTFOLIO | ALL | HYP_010 | BULL_FLATTENER_10_60 | 401,074.07 | 399,414.10 | 401,048.98 | 399,791.86 |
-| PORTFOLIO | ALL | HYP_011 | TWIST_2S10S_50 | -786,953.62 | -788,235.59 | -786,597.22 | -788,497.26 |
-| PORTFOLIO | ALL | HYP_012 | BELLY_UP_50 | -441,345.22 | -441,807.62 | -441,695.46 | -441,836.52 |
-| PORTFOLIO | ALL | HYP_013 | SOFR_UP_25BP_TSY_UNCHANGED_BASIS | -149,528.19 | -149,975.14 | -149,590.94 | -149,946.53 |
+| PORTFOLIO | ALL | HYP_001 | PARALLEL_UP_10BP | -101,555.93 | -101,674.89 | -100,638.26 | -101,662.84 |
+| PORTFOLIO | ALL | HYP_002 | PARALLEL_UP_25BP | -253,836.02 | -254,542.96 | -251,549.40 | -254,526.96 |
+| PORTFOLIO | ALL | HYP_003 | PARALLEL_DOWN_15BP | 152,377.70 | 152,156.61 | 150,991.61 | 152,112.86 |
+| PORTFOLIO | ALL | HYP_004 | PARALLEL_DOWN_30BP | 304,795.75 | 303,886.33 | 302,018.89 | 303,834.56 |
+| PORTFOLIO | ALL | HYP_005 | PARALLEL_UP_100BP | -1,013,835.49 | -1,025,286.51 | -1,004,836.03 | -1,024,544.56 |
+| PORTFOLIO | ALL | HYP_006 | PARALLEL_DOWN_100BP | 1,016,193.49 | 1,006,314.10 | 1,006,796.97 | 1,005,537.93 |
+| PORTFOLIO | ALL | HYP_007 | PARALLEL_UP_200BP | -2,021,549.79 | -2,069,545.43 | -2,003,938.98 | -2,064,423.52 |
+| PORTFOLIO | ALL | HYP_008 | PARALLEL_UP_300BP_BEYOND_GRID | -3,019,880.52 | -3,132,776.76 | -2,995,903.37 | -3,113,714.31 |
+| PORTFOLIO | ALL | HYP_009 | BEAR_STEEPENER_25_100 | -708,972.52 | -713,074.92 | -704,349.95 | -713,508.18 |
+| PORTFOLIO | ALL | HYP_010 | BULL_FLATTENER_10_60 | 398,746.36 | 397,191.00 | 395,806.88 | 397,460.16 |
+| PORTFOLIO | ALL | HYP_011 | TWIST_2S10S_50 | -781,368.97 | -782,658.99 | -776,463.77 | -782,922.11 |
+| PORTFOLIO | ALL | HYP_012 | BELLY_UP_50 | -441,417.64 | -441,880.05 | -441,695.46 | -441,908.95 |
+| PORTFOLIO | ALL | HYP_013 | SOFR_UP_25BP_TSY_UNCHANGED_BASIS | -144,467.46 | -144,915.12 | -144,529.97 | -144,886.51 |
 | PORTFOLIO | ALL | HYP_014 | EURUSD_DOWN_10PCT | -463,984.00 | -463,984.00 | -463,984.00 | -463,984.00 |
 | PORTFOLIO | ALL | HYP_015 | EURUSD_UP_25PCT_BEYOND_GRID | 1,159,960.00 | 1,159,960.00 | 1,159,960.00 | 1,159,960.00 |
 | PORTFOLIO | ALL | HYP_016 | EUR_DOWN_50BP_USD_UNCHANGED | -2,111.23 | -2,119.43 | -2,111.23 | -2,120.54 |
-| PORTFOLIO | ALL | HYP_017 | USDCAD_UP_10PCT_CAD_WEAKER | -1,091,047.54 | -1,068,242.36 | -1,091,047.54 | -1,091,047.54 |
-| PORTFOLIO | ALL | HYP_018 | EQUITY_CRASH_DOWN_30PCT_BEYOND_GRID | -2,655,493.55 | -2,655,493.55 | -2,655,493.55 | -2,655,493.55 |
-| PORTFOLIO | ALL | HYP_019 | EQUITY_DOWN_10PCT_USDCAD_UP_5PCT | -1,436,757.77 | -1,449,292.51 | -1,436,757.77 | -1,456,665.61 |
+| PORTFOLIO | ALL | HYP_017 | USDCAD_UP_10PCT_CAD_WEAKER | -1,105,543.58 | -1,082,435.41 | -1,105,543.58 | -1,105,543.58 |
+| PORTFOLIO | ALL | HYP_018 | EQUITY_CRASH_DOWN_30PCT_BEYOND_GRID | -3,538,561.75 | -4,045,989.45 | -3,580,328.70 | -3,580,328.70 |
+| PORTFOLIO | ALL | HYP_019 | EQUITY_DOWN_10PCT_USDCAD_UP_5PCT | -1,734,644.58 | -1,753,450.15 | -1,734,644.58 | -1,750,512.65 |
+| PORTFOLIO | ALL | HYP_020 | EQUITY_DOWN_20PCT_VOL_UP_15PTS | -2,154,444.38 | -2,275,496.55 | -2,154,444.38 | -2,122,772.40 |
+| PORTFOLIO | ALL | HYP_021 | VOL_UP_10PTS_EQUITY_UNCHANGED | 171,020.39 | 171,426.69 | 171,020.39 | 171,801.94 |
+| PORTFOLIO | ALL | HYP_022 | EQUITY_UP_5PCT_VOL_DOWN_5PTS | 439,505.99 | 440,490.08 | 439,505.99 | 444,106.33 |
 | POSITION | POS-0001 | HYP_001 | PARALLEL_UP_10BP | -49,336.77 | -49,329.23 | -49,336.77 | -49,340.79 |
 | POSITION | POS-0001 | HYP_002 | PARALLEL_UP_25BP | -122,902.73 | -122,896.47 | -122,873.65 | -122,899.65 |
 | POSITION | POS-0001 | HYP_003 | PARALLEL_DOWN_15BP | 74,447.21 | 74,420.44 | 74,476.87 | 74,466.77 |
@@ -904,6 +949,9 @@ _showing first 60 of 200 rows_
 | POSITION | POS-0001 | HYP_017 | USDCAD_UP_10PCT_CAD_WEAKER | 0 | 0 | 0 | 0 |
 | POSITION | POS-0001 | HYP_018 | EQUITY_CRASH_DOWN_30PCT_BEYOND_GRID | 0 | 0 | 0 | 0 |
 | POSITION | POS-0001 | HYP_019 | EQUITY_DOWN_10PCT_USDCAD_UP_5PCT | 0 | 0 | 0 | 0 |
+| POSITION | POS-0001 | HYP_020 | EQUITY_DOWN_20PCT_VOL_UP_15PTS | 0 | 0 | 0 | 0 |
+| POSITION | POS-0001 | HYP_021 | VOL_UP_10PTS_EQUITY_UNCHANGED | 0 | 0 | 0 | 0 |
+| POSITION | POS-0001 | HYP_022 | EQUITY_UP_5PCT_VOL_DOWN_5PTS | 0 | 0 | 0 | 0 |
 | POSITION | POS-0002 | HYP_001 | PARALLEL_UP_10BP | 38,443.90 | 38,442.09 | 38,443.90 | 38,445.69 |
 | POSITION | POS-0002 | HYP_002 | PARALLEL_UP_25BP | 95,968.90 | 95,970.75 | 95,959.53 | 95,971.15 |
 | POSITION | POS-0002 | HYP_003 | PARALLEL_DOWN_15BP | -57,807.08 | -57,797.59 | -57,816.52 | -57,812.04 |
@@ -920,21 +968,15 @@ _showing first 60 of 200 rows_
 | POSITION | POS-0002 | HYP_014 | EURUSD_DOWN_10PCT | 0 | 0 | 0 | 0 |
 | POSITION | POS-0002 | HYP_015 | EURUSD_UP_25PCT_BEYOND_GRID | 0 | 0 | 0 | 0 |
 | POSITION | POS-0002 | HYP_016 | EUR_DOWN_50BP_USD_UNCHANGED | 0 | 0 | 0 | 0 |
-| POSITION | POS-0002 | HYP_017 | USDCAD_UP_10PCT_CAD_WEAKER | 0 | 0 | 0 | 0 |
-| POSITION | POS-0002 | HYP_018 | EQUITY_CRASH_DOWN_30PCT_BEYOND_GRID | 0 | 0 | 0 | 0 |
-| POSITION | POS-0002 | HYP_019 | EQUITY_DOWN_10PCT_USDCAD_UP_5PCT | 0 | 0 | 0 | 0 |
-| POSITION | POS-0003 | HYP_001 | PARALLEL_UP_10BP | -41,257.27 | -41,275.83 | -41,257.27 | -41,292.51 |
-| POSITION | POS-0003 | HYP_002 | PARALLEL_UP_25BP | -102,445.89 | -102,617.36 | -102,399.98 | -102,627.29 |
-| POSITION | POS-0003 | HYP_003 | PARALLEL_DOWN_15BP | 62,591.99 | 62,485.95 | 62,639.65 | 62,550.42 |
 
-_showing first 60 of 285 rows_
+_showing first 60 of 418 rows_
 
 
 ## Step 10: Method comparison against full revaluation
 
 Accuracy of Taylor, grid and ladder vs full revaluation on the VaR / SVaR sets: mean/max absolute differences, VaR difference, and FRTB PLA-test style statistics (Spearman correlation, KS distance; zones use MAR32 thresholds as an analogy only). Stress scenarios are compared one by one in step 09. Extrapolation flags show scenarios that fell outside the pre-computed grid / ladder range.
 
-**method_comparison** — 150 rows (`10_method_comparison.csv`)
+**method_comparison** — 186 rows (`10_method_comparison.csv`)
 
 | level | node | scenario_set | method | n_scenarios | mean_abs_diff | max_abs_diff | rmse | var_method | var_full_reval | var_rel_diff | spearman | ks | plat_style_zone |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -980,9 +1022,24 @@ Accuracy of Taylor, grid and ladder vs full revaluation on the VaR / SVaR sets: 
 | POSITION | POS-0014 | SVAR_1D | GRID | 250 | 63.54 | 109.44 | 71.28 | 292,625.74 | 292,633.21 | -0.000026 | 1 | 0.012 | GREEN |
 | POSITION | POS-0014 | SVAR_1D | LADDER | 250 | 243.89 | 2,927.06 | 437.70 | 292,682.95 | 292,633.21 | 0.00017 | 0.999982 | 0.012 | GREEN |
 | POSITION | POS-0014 | SVAR_1D | TAYLOR | 250 | 260.12 | 2,773.03 | 461.76 | 292,682.79 | 292,633.21 | 0.000169 | 0.999978 | 0.012 | GREEN |
+| POSITION | POS-0015 | SVAR_1D | GRID | 250 | 188.48 | 3,494.59 | 334.93 | 166,931.82 | 167,220.81 | -0.001728 | 0.999988 | 0.012 | GREEN |
+| POSITION | POS-0015 | SVAR_1D | LADDER | 250 | 861.90 | 15,634.47 | 1,835.66 | 161,248.96 | 167,220.81 | -0.035712 | 0.99993 | 0.016 | GREEN |
+| POSITION | POS-0015 | SVAR_1D | TAYLOR | 250 | 1,222.00 | 9,282.92 | 1,900.46 | 166,297.31 | 167,220.81 | -0.005523 | 0.999872 | 0.024 | GREEN |
+| POSITION | POS-0016 | SVAR_1D | GRID | 250 | 112.58 | 973.08 | 166.62 | 91,821.92 | 91,374.35 | 0.004898 | 0.99999 | 0.016 | GREEN |
+| POSITION | POS-0016 | SVAR_1D | LADDER | 250 | 910.76 | 27,530.79 | 3,000.75 | 90,047.50 | 91,374.35 | -0.014521 | 0.999969 | 0.024 | GREEN |
+| POSITION | POS-0016 | SVAR_1D | TAYLOR | 250 | 2,693.99 | 18,061.10 | 3,701.79 | 81,141.79 | 91,374.35 | -0.111985 | 0.995738 | 0.04 | GREEN |
+| POSITION | POS-0017 | SVAR_1D | GRID | 250 | 475.97 | 2,720.07 | 630.24 | 47,839.24 | 47,129.43 | 0.015061 | 0.99933 | 0.02 | GREEN |
+| POSITION | POS-0017 | SVAR_1D | LADDER | 250 | 103.37 | 1,924.19 | 250.61 | 47,290.33 | 47,129.43 | 0.003414 | 0.999982 | 0.012 | GREEN |
+| POSITION | POS-0017 | SVAR_1D | TAYLOR | 250 | 236.63 | 1,535.08 | 344.55 | 47,150.21 | 47,129.43 | 0.000441 | 0.999897 | 0.012 | GREEN |
+| POSITION | POS-0018 | SVAR_1D | GRID | 250 | 323.00 | 4,251.55 | 504.81 | 164,238.01 | 163,980.51 | 0.00157 | 0.999969 | 0.016 | GREEN |
+| POSITION | POS-0018 | SVAR_1D | LADDER | 250 | 1,753.90 | 33,784.14 | 3,576.73 | 166,151.74 | 163,980.51 | 0.013241 | 0.99926 | 0.036 | GREEN |
+| POSITION | POS-0018 | SVAR_1D | TAYLOR | 250 | 5,244.96 | 32,821.60 | 7,249.45 | 193,454.39 | 163,980.51 | 0.17974 | 0.992978 | 0.056 | GREEN |
 | BOOK | EQUITY_BOOK_G | SVAR_1D | GRID | 250 | 63.54 | 109.44 | 71.28 | 597,493.64 | 597,559.37 | -0.00011 | 1 | 0.008 | GREEN |
 | BOOK | EQUITY_BOOK_G | SVAR_1D | LADDER | 250 | 243.89 | 2,927.06 | 437.70 | 597,029.82 | 597,559.37 | -0.000886 | 0.999992 | 0.008 | GREEN |
 | BOOK | EQUITY_BOOK_G | SVAR_1D | TAYLOR | 250 | 260.12 | 2,773.03 | 461.76 | 597,184.87 | 597,559.37 | -0.000627 | 0.999992 | 0.008 | GREEN |
+| BOOK | EQUITY_OPTIONS_BOOK_H | SVAR_1D | GRID | 250 | 526.53 | 2,581.92 | 683.51 | 171,494.43 | 171,801.74 | -0.001789 | 0.999754 | 0.02 | GREEN |
+| BOOK | EQUITY_OPTIONS_BOOK_H | SVAR_1D | LADDER | 250 | 1,283.84 | 26,296.18 | 3,107.98 | 175,051.18 | 171,801.74 | 0.018914 | 0.998714 | 0.016 | GREEN |
+| BOOK | EQUITY_OPTIONS_BOOK_H | SVAR_1D | TAYLOR | 250 | 5,782.73 | 25,298.29 | 7,484.10 | 165,843.77 | 171,801.74 | -0.034679 | 0.985478 | 0.048 | GREEN |
 | BOOK | FRN_BOOK_C | SVAR_1D | GRID | 250 | 0.95 | 4.77 | 1.35 | 7,945.57 | 7,942.95 | 0.000331 | 0.999999 | 0.008 | GREEN |
 | BOOK | FRN_BOOK_C | SVAR_1D | LADDER | 250 | 15.88 | 191.87 | 32.16 | 7,956.65 | 7,942.95 | 0.001726 | 0.999863 | 0.016 | GREEN |
 | BOOK | FRN_BOOK_C | SVAR_1D | TAYLOR | 250 | 45.86 | 261.55 | 62.14 | 7,805.11 | 7,942.95 | -0.017354 | 0.999504 | 0.02 | GREEN |
@@ -1003,29 +1060,15 @@ Accuracy of Taylor, grid and ladder vs full revaluation on the VaR / SVaR sets: 
 | BOOK | SWAPS_BOOK_D | SVAR_1D | TAYLOR | 250 | 2,411.91 | 10,389.40 | 3,140.35 | 175,855.66 | 177,855.94 | -0.011247 | 0.99799 | 0.028 | GREEN |
 | DESK | EQUITY_CASH | SVAR_1D | GRID | 250 | 63.54 | 109.44 | 71.28 | 597,493.64 | 597,559.37 | -0.00011 | 1 | 0.008 | GREEN |
 | DESK | EQUITY_CASH | SVAR_1D | LADDER | 250 | 243.89 | 2,927.06 | 437.70 | 597,029.82 | 597,559.37 | -0.000886 | 0.999992 | 0.008 | GREEN |
-| DESK | EQUITY_CASH | SVAR_1D | TAYLOR | 250 | 260.12 | 2,773.03 | 461.76 | 597,184.87 | 597,559.37 | -0.000627 | 0.999992 | 0.008 | GREEN |
-| DESK | G10_FX | SVAR_1D | GRID | 250 | 118.97 | 199.00 | 133.34 | 152,312.34 | 152,468.37 | -0.001023 | 0.999992 | 0.012 | GREEN |
-| DESK | G10_FX | SVAR_1D | LADDER | 250 | 120.44 | 249.23 | 135.42 | 152,279.74 | 152,468.37 | -0.001237 | 0.999993 | 0.012 | GREEN |
-| DESK | G10_FX | SVAR_1D | TAYLOR | 250 | 255.71 | 1,545.41 | 346.91 | 151,877.87 | 152,468.37 | -0.003873 | 0.999986 | 0.012 | GREEN |
-| DESK | USD_RATES | SVAR_1D | GRID | 250 | 21.92 | 172.85 | 34.37 | 275,701.97 | 275,671.33 | 0.000111 | 0.999996 | 0.008 | GREEN |
-| DESK | USD_RATES | SVAR_1D | LADDER | 250 | 98.95 | 1,204.22 | 200.17 | 276,445.64 | 275,671.33 | 0.002809 | 0.999998 | 0.008 | GREEN |
-| DESK | USD_RATES | SVAR_1D | TAYLOR | 250 | 1,740.17 | 7,357.60 | 2,222.30 | 273,119.53 | 275,671.33 | -0.009257 | 0.999551 | 0.02 | GREEN |
-| PORTFOLIO | ALL | SVAR_1D | GRID | 250 | 186.02 | 393.24 | 210.24 | 742,250.91 | 742,530.44 | -0.000376 | 0.999998 | 0.008 | GREEN |
-| PORTFOLIO | ALL | SVAR_1D | LADDER | 250 | 296.38 | 2,779.37 | 491.87 | 741,403.70 | 742,530.44 | -0.001517 | 0.999988 | 0.008 | GREEN |
-| PORTFOLIO | ALL | SVAR_1D | TAYLOR | 250 | 1,836.23 | 7,285.96 | 2,347.26 | 740,493.06 | 742,530.44 | -0.002744 | 0.999929 | 0.016 | GREEN |
-| POSITION | POS-0001 | VAR_1D | GRID | 260 | 5.2 | 28.54 | 6.44 | 54,731.35 | 54,742.18 | -0.000198 | 1 | 0.007692 | GREEN |
-| POSITION | POS-0001 | VAR_1D | LADDER | 260 | 4.31 | 20.06 | 5.19 | 54,734.75 | 54,742.18 | -0.000136 | 1 | 0.007692 | GREEN |
-| POSITION | POS-0001 | VAR_1D | TAYLOR | 260 | 4.47 | 47.4 | 6.68 | 54,733.47 | 54,742.18 | -0.000159 | 1 | 0.007692 | GREEN |
-| POSITION | POS-0002 | VAR_1D | GRID | 260 | 1.7 | 9.03 | 2.13 | 55,826.05 | 55,817.02 | 0.000162 | 1 | 0.007692 | GREEN |
-| POSITION | POS-0002 | VAR_1D | LADDER | 260 | 1.37 | 5.74 | 1.63 | 55,822.61 | 55,817.02 | 0.0001 | 1 | 0.003846 | GREEN |
 
-_showing first 80 of 150 rows_
+_showing first 80 of 186 rows_
 
-**extrapolation_flags** — 28 rows (`10_extrapolation_flags.csv`)
+**extrapolation_flags** — 36 rows (`10_extrapolation_flags.csv`)
 
 | position_id | method | scenario_set | n_extrapolated |
 | --- | --- | --- | --- |
 | POS-0013 | GRID | STRESS_HYPO | 1 |
+| POS-0018 | GRID | STRESS_HYPO | 2 |
 | POS-0011 | GRID | STRESS_HYPO | 1 |
 | POS-0014 | GRID | STRESS_HYPO | 1 |
 | POS-0002 | GRID | STRESS_HYPO | 1 |
@@ -1041,10 +1084,13 @@ _showing first 80 of 150 rows_
 | POS-0007 | GRID | STRESS_HYPO | 1 |
 | POS-0008 | LADDER | STRESS_HYPO | 1 |
 | POS-0009 | LADDER | STRESS_HYPO | 2 |
+| POS-0015 | LADDER | STRESS_HYPO | 2 |
+| POS-0018 | LADDER | STRESS_HYPO | 2 |
 | POS-0001 | LADDER | STRESS_HYPO | 1 |
 | POS-0003 | GRID | STRESS_HYPO | 1 |
 | POS-0009 | GRID | STRESS_HYPO | 2 |
 | POS-0013 | LADDER | STRESS_HYPO | 1 |
+| POS-0016 | GRID | STRESS_HYPO | 2 |
 | POS-0003 | LADDER | STRESS_HYPO | 1 |
 | POS-0007 | LADDER | STRESS_HYPO | 1 |
 | POS-0010 | GRID | STRESS_HYPO | 2 |
@@ -1053,6 +1099,10 @@ _showing first 80 of 150 rows_
 | POS-0004 | GRID | STRESS_HYPO | 1 |
 | POS-0005 | GRID | STRESS_HYPO | 1 |
 | POS-0012 | LADDER | STRESS_HYPO | 1 |
+| POS-0015 | GRID | STRESS_HYPO | 2 |
+| POS-0016 | LADDER | STRESS_HYPO | 2 |
+| POS-0017 | GRID | STRESS_HYPO | 1 |
+| POS-0017 | LADDER | STRESS_HYPO | 2 |
 
 
 ## Step 11: Scenario explain for POS-0001

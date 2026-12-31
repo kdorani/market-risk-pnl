@@ -9,6 +9,7 @@ import pandas as pd
 
 from .base import Instrument, PricerNotImplemented
 from .equity import Equity
+from .equity_option import EquityOption
 from .fixed_rate_bond import FixedRateBond
 from .floating_rate_bond import FloatingRateBond
 from .fx_forward import FxForward
@@ -120,17 +121,45 @@ def _build_equity(row: Mapping) -> Equity:
     )
 
 
+def _opt_str(value) -> str | None:
+    """None for a missing / NaN / empty value, else the value as a string (CSV ints -> '7')."""
+    if value is None or (isinstance(value, float) and value != value) or value == "":
+        return None
+    return str(value)
+
+
+def _build_equity_option(row: Mapping) -> EquityOption:
+    return EquityOption(
+        position_id=row["position_id"],
+        trade_id=row["trade_id"],
+        instrument_id=row["instrument_id"],
+        currency=row["currency"],
+        notional=float(row["notional"]),
+        equity_id=row["equity_id"],
+        option_type=row["option_type"],
+        strike=float(row["strike"]),
+        expiry_date=_as_date(row["expiry_date"]),
+        contract_multiplier=float(row["contract_multiplier"]),
+        price_currency=row["price_currency"],
+        discount_curve_id=row["discount_curve_id"],
+        exercise_style=row.get("exercise_style") or "EUROPEAN",
+        fx_pair=_opt_str(row.get("fx_pair")),
+        frtb_bucket=_opt_str(row.get("frtb_bucket")),
+    )
+
+
 IMPLEMENTED: dict[str, Callable[[Mapping], Instrument]] = {
     "FIXED_RATE_BOND": _build_fixed_rate_bond,
     "FLOATING_RATE_BOND": _build_floating_rate_bond,
     "INTEREST_RATE_SWAP": _build_interest_rate_swap,
     "FX_FORWARD": _build_fx_forward,
     "EQUITY": _build_equity,
+    "EQUITY_OPTION": _build_equity_option,
 }
 
 # Product types the engine is designed for but whose pricers are not written yet.
-PLANNED = {
-    "EQUITY_OPTION": "Black-Scholes, spot x vol grid, relative spot + absolute vol shocks",
+PLANNED: dict[str, str] = {
+    "COMMODITY_FORWARD": "commodity forward curve, relative shocks per delivery month",
 }
 
 SUPPORTED_PRODUCT_TYPES = set(IMPLEMENTED) | set(PLANNED)

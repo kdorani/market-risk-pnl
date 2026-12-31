@@ -40,6 +40,7 @@ from .spark_tasks import (
     CASHFLOW_SCHEMA,
     EXPOSURE_SCHEMA,
     REVAL_SCHEMA,
+    SCALING_VOL_SCHEMA,
     VALUATION_SCHEMA,
     VECTOR_SCHEMA,
     VERTEX_SCHEMA,
@@ -49,6 +50,7 @@ from .spark_tasks import (
     full_revaluation_fn,
     instrument_frame,
     revaluation_tables_fn,
+    scaling_vol_fn,
     taylor_vectors,
     valuation_fn,
     vertex_fn,
@@ -97,7 +99,8 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
                   "stg_positions": _pd(staged["positions"]),
                   "stg_bond_terms": _pd(staged["bond_terms"]),
                   **{f"stg_{t}": _pd(staged[t]) for t in ("frn_terms", "swap_terms", "fx_forward_terms",
-                                                          "equity_terms", "fx_spot_rates", "equity_prices")
+                                                          "equity_terms", "equity_option_terms", "fx_spot_rates",
+                                                          "equity_prices", "equity_vol_surfaces")
                      if t in staged}})
 
         # ------------------------------------------------------------------ 02 data quality
@@ -122,7 +125,9 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
                  "Base zero curves (with their node -> scenario risk-factor mapping), bond schedules with "
                  "business-day-adjusted pay dates and accruals (ACT/ACT ICMA for fixed-rate bonds, ACT/360 "
                  "for FRNs, whose current coupon comes from the published fixing and later coupons from "
-                 "projected forwards), and base PVs (dirty = PV of future cash flows; clean = dirty - accrued).",
+                 "projected forwards), and base PVs (dirty = PV of future cash flows; clean = dirty - accrued). "
+                 "Equity options are priced with Black-Scholes on the stock price, the ATM implied vol at expiry "
+                 "and the discount curve (fixed_rate = strike, par_rate = forward price).",
                  {"base_curve_and_node_mapping": curve_map, "position_valuation": val_pdf,
                   "bond_cashflows": _pd(cashflows).sort_values(["position_id", "pay_date"])})
 
@@ -154,14 +159,16 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
         sample = pd.concat([sample[sample.scenario_set == "VAR_1D"].tail(8), sample[sample.scenario_set == "STRESS_HYPO"]])
         rep.step("05", "Scenario shocks in canonical units",
                  f"Scenario sets {n_by_set}. Rate shocks are absolute, in bp, on zero rates; FX spot "
-                 "and equity shocks are relative, as a decimal return (-0.01 = EURUSD or the stock down 1%). "
+                 "and equity shocks are relative, as a decimal return (-0.01 = EURUSD or the stock down 1%); "
+                 "implied-vol shocks are absolute, in bp of vol (+100 = +1 vol point). "
                  "Shown: per-factor statistics and a sample of the scenario matrix.",
                  {"scenario_statistics": scenario_statistics(scen),
                   "scenario_matrix_sample": sample[["scenario_set", "scenario_id", "scenario_name", *tenor_order]]},
                  max_rows=40)
 
         # ------------------------------------------------------------------ 06 sensitivities
-        canon = wh.write("sensitivities_canonical", canonical_sensitivities(spark, staged))
+        scaling_vols = inst_ok.mapInPandas(scaling_vol_fn(market), SCALING_VOL_SCHEMA)  # options' implied vols
+        canon = wh.write("sensitivities_canonical", canonical_sensitivities(spark, staged, scaling_vols))
         vertex = inst_ok.mapInPandas(vertex_fn(market), VERTEX_SCHEMA)
         recon = wh.write("sensitivity_reconciliation", _with_bd(reconcile_sensitivities(
             canon, sens_map, exposures, vertex, cfg.reconciliation["rel_tolerance"],
@@ -171,7 +178,9 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
         rep.step("06", "Sensitivities: unit conversion and reconciliation",
                  "FRTB GIRR delta (per unit of rate, MAR21.19) and FO DV01 (positive = loss) are "
                  "converted to one convention: dPV per +1bp; FRTB FX delta (per unit relative move, "
-                 "MAR21.24; equity delta, MAR21.25) and FO FX / equity delta (per 1%) to dPV per unit relative move. Each feed is then reconciled with the "
+                 "MAR21.24; equity delta, MAR21.21) and FO FX / equity delta (per 1%) to dPV per unit relative "
+                 "move; FRTB equity vega (vega x implied vol, MAR21.25) and FO vega (per vol point) to dPV per "
+                 "+1bp of vol. Each feed is then reconciled with the "
                  "engine's own bump-and-revalue numbers. A BREAK means the feed disagrees with the "
                  "engine by more than tolerance (one FO value is deliberately stale in the sample data).",
                  {"sensitivities_canonical": _pd(canon).sort_values(["position_id", "sens_source", "measure", "sens_rf_key"]),
@@ -180,7 +189,8 @@ def run_engine(config_path: str | Path | None = None, quiet: bool = False) -> di
         # ------------------------------------------------------------------ 07 grids and ladders
         reval = wh.write("revaluation_tables", _with_bd(inst_ok.mapInPandas(
             revaluation_tables_fn(market, cfg.grid["nodes_bp"], cfg.ladder["shifts_bp"],
-                                  cfg.grid.get("relative_nodes"), cfg.ladder.get("relative_shifts")),
+                                  cfg.grid.get("relative_nodes"), cfg.ladder.get("relative_shifts"),
+                                  cfg.grid.get("vol_nodes_bp"), cfg.ladder.get("vol_shifts_bp")),
             REVAL_SCHEMA), ctx))
         exp_pos = rcfg.get("explain_position", "")
         reval_pdf = _pd(reval)

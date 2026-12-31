@@ -23,7 +23,7 @@ so use Java 17 with PySpark 3.5.
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 python -m pnl_engine                            # or: pnl-engine --config config/run_config.yaml
-pytest                                          # 69 tests; Spark ones skip if Java is missing
+pytest                                          # 77 tests; Spark ones skip if Java is missing
 ```
 
 * **PyCharm:** open the folder, select the venv as interpreter, run module `pnl_engine` with the
@@ -32,7 +32,7 @@ pytest                                          # 69 tests; Spark ones skip if J
   Running the project under WSL2 avoids that step.
 * **Notebooks:** `notebooks/run_engine.ipynb` runs the whole Spark pipeline step by step without
   `runner.py`. One walkthrough notebook per product (`walkthrough_fixed_rate_bond`, `walkthrough_frn`,
-  `walkthrough_irs`, `walkthrough_fx_forward`, `walkthrough_equity`) recomputes every number by hand
+  `walkthrough_irs`, `walkthrough_fx_forward`, `walkthrough_equity`, `walkthrough_equity_option`) recomputes every number by hand
   with pandas only, no Spark.
 * **Sample data:** `python data/generate_sample_data.py` rebuilds `data/source/` deterministically
   (same seed, same files).
@@ -42,10 +42,10 @@ pytest                                          # 69 tests; Spark ones skip if J
 ```mermaid
 flowchart LR
   subgraph Sources
-    POS[Position data<br/>positions, bond / FRN /<br/>swap / FX forward /<br/>equity terms]
-    SENS[Sensitivities data<br/>FRTB GIRR, FX, EQ delta,<br/>FO DV01, FX / EQ delta + gamma]
+    POS[Position data<br/>positions, bond / FRN /<br/>swap / FX forward /<br/>equity / option terms]
+    SENS[Sensitivities data<br/>FRTB GIRR, FX, EQ delta, EQ vega,<br/>FO DV01, delta, vega + gammas]
     SHK[Shocks data<br/>risk factors + scenario shocks]
-    REF[Reference data<br/>curves, FX spots, equity prices,<br/>holidays, rate fixings,<br/>RF name mapping]
+    REF[Reference data<br/>curves, FX spots, equity prices,<br/>implied vols, holidays,<br/>rate fixings, RF name mapping]
   end
   POS & SENS & SHK & REF --> S1[01 Ingestion<br/>stg_* tables]
   S1 --> S2[02 Data quality gate]
@@ -63,12 +63,12 @@ flowchart LR
 | Step | What happens | Engine tables (Parquet, `data/warehouse/`) |
 |---|---|---|
 | 01 | Read every source table with an explicit schema, filter to the business date, add lineage columns | `stg_*` |
-| 02 | 112 data-quality checks (keys, referential integrity, ranges, units, scenario completeness). Any ERROR stops the run | `dq_results` |
-| 03 | Build curves, calendars, FX spots, equity prices and the node → risk-factor map; generate schedules (FRN and swap floating coupons from fixings and projected forwards); dirty/clean PV, accrued; FX forwards: market forward and PV; equities: shares × price (converted to USD) | `position_valuation`, `bond_cashflows` |
+| 02 | 137 data-quality checks (keys, referential integrity, ranges, units, scenario completeness). Any ERROR stops the run | `dq_results` |
+| 03 | Build curves, calendars, FX spots, equity prices, implied-vol curves and the node → risk-factor maps; generate schedules (FRN and swap floating coupons from fixings and projected forwards); dirty/clean PV, accrued; FX forwards: market forward and PV; equities: shares × price (converted to USD); equity options: Black-Scholes | `position_valuation`, `bond_cashflows` |
 | 04 | Position → exposed RFs (engine delta/gamma); sensitivity RF → scenario RF with interpolation weights | `map_position_rf`, `map_sensitivity_rf` |
-| 05 | Convert shocks to canonical units (bp for rates, decimal return for FX and equity spots), per-factor statistics | `scenario_shocks_canonical` |
-| 06 | Convert FRTB and FO sensitivities to dPV per +1bp (rates) or per unit relative move (FX, equity); reconcile both against the engine | `sensitivities_canonical`, `sensitivity_reconciliation` |
-| 07 | Pre-compute the revaluation grid (one parallel-shift axis per curve, one relative axis per FX or equity spot) and ladders (full revaluations at fixed shifts) | `revaluation_tables` |
+| 05 | Convert shocks to canonical units (bp for rates, bp of vol for implied vols, decimal return for FX and equity spots), per-factor statistics | `scenario_shocks_canonical` |
+| 06 | Convert FRTB and FO sensitivities to dPV per +1bp (rates), per +1bp of vol (vega; FRTB vega is divided by the option's implied vol) or per unit relative move (FX, equity); reconcile both against the engine | `sensitivities_canonical`, `sensitivity_reconciliation` |
+| 07 | Pre-compute the revaluation grid (one parallel-shift axis per curve or vol curve, one relative axis per FX or equity spot, at most 3) and ladders (full revaluations at fixed shifts) | `revaluation_tables` |
 | 08 | PnL vectors for all methods and a completeness check | `pnl_vectors`, `pnl_diagnostics` |
 | 09 | Sum vectors up the hierarchy; VaR, SVaR, ES, diversification, stress | `pnl_vectors_aggregated`, `risk_measures` |
 | 10 | Accuracy of each method vs full revaluation (MAE, VaR diff, Spearman, KS) | `method_comparison` |
@@ -83,19 +83,19 @@ Given:
 
 1. The engine reads **FRTB sensitivities** from the sensitivities source and stores them in its own tables (`stg_frtb_sensitivities`).
 2. The engine reads **scenario shocks** from the shocks source (`stg_scenario_shocks`, plus the risk-factor definitions and scenario-set metadata).
-3. The engine reads **positions (one row per trade)** from the position source (`stg_positions`, `stg_bond_terms`, `stg_frn_terms`, `stg_swap_terms`, `stg_fx_forward_terms`, `stg_equity_terms`) and **FO sensitivities** from the sensitivities source (`stg_fo_sensitivities`).
-4. The engine reads **curves and other pricing data** from the reference source (`stg_yield_curves`, `stg_fx_spot_rates`, `stg_equity_prices`, `stg_holiday_calendars`, `stg_rate_fixings`, `stg_rf_name_mapping`).
+3. The engine reads **positions (one row per trade)** from the position source (`stg_positions`, `stg_bond_terms`, `stg_frn_terms`, `stg_swap_terms`, `stg_fx_forward_terms`, `stg_equity_terms`, `stg_equity_option_terms`) and **FO sensitivities** from the sensitivities source (`stg_fo_sensitivities`).
+4. The engine reads **curves and other pricing data** from the reference source (`stg_yield_curves`, `stg_fx_spot_rates`, `stg_equity_prices`, `stg_equity_vol_surfaces`, `stg_holiday_calendars`, `stg_rate_fixings`, `stg_rf_name_mapping`).
 5. The engine performs the **risk-factor mapping** (step 04).
 6. The engine computes PnL with **full revaluation, Taylor, grid and ladder** (step 08).
 
 Added in this implementation:
 
 7. **Sources are CSV extracts** that stand in for database tables. `config/run_config.yaml` can switch any system to `type: jdbc`; credentials then come from environment variables.
-8. **Scenario risk factors** (49): USD Treasury, USD SOFR (OIS), EUR ESTR (OIS) and CAD CORRA (OIS) zero rates at 11 pillars each (1M…30Y), the **EURUSD and USDCAD spots**, and **three share prices**. Rate shocks are **absolute, in bp**; FX and equity shocks are **relative** (a % move, quoted in PCT and converted to a decimal return); 1-day horizon. The scenario pillars coincide with the curve pillars. A SOFR shock is the Treasury shock plus a SOFR/Treasury basis move; EUR and CAD rates, the two FX spots and the equities have their own moves, partly linked to the Treasury move (USDCAD partly to EURUSD; equities through a market factor that falls when US 10Y yields rise, and the Canadian energy stock partly to USDCAD).
-9. **Scenario sets:** `VAR_1D` (260 most recent daily shocks), `SVAR_1D` (250 shocks from a fixed stressed window, calibrated to look like 2022) and `STRESS_HYPO` (19 hypothetical shocks: the 12 curve shocks move all four curves, including one +300bp shock that falls outside the grid on purpose; HYP_013 moves SOFR +25bp with Treasury unchanged; HYP_014/015 move EURUSD −10% / +25% (beyond the ±20% grid); HYP_016 moves EUR rates −50bp; HYP_017 moves USDCAD +10%; HYP_018 moves every stock −30% (beyond the grid); HYP_019 moves every stock −10% with USDCAD +5%).
-10. **FRTB deltas:** GIRR follows MAR21.19 (forward 1bp bump of each vertex ÷ 0.0001, per unit of rate; one set of vertices per curve, bucketed by the curve's currency). FX follows MAR21.24 and equity MAR21.25 (forward 1% bump ÷ 0.01, per unit relative move; one value per currency pair or issuer, vertex `SPOT`, equity bucket from MAR21.72). **FO** sends DV01 (positive = loss) and a diagonal key-rate gamma per curve bucket, and a delta per 1% and gamma per (1%)² for FX and equity spots, under its own risk-factor names.
-11. **Taylor** uses the FRTB delta and the FO gamma (configurable). FRTB SA has no gamma for linear products, which is why the second-order term comes from FO. Cross-gammas are not in either feed, so Taylor ignores them.
-12. The **grid** has one parallel-shift axis **per curve** the instrument depends on and one **relative** axis per FX or equity spot: 1-D for fixed-rate bonds, single-curve FRNs, swaps and US stocks; 2-D (bilinear) for the SOFR/Treasury FRN and the Canadian stock (price × USDCAD); 3-D (trilinear) for an FX forward (FX spot × base curve × quote curve, 17 × 23 × 23 revaluations). On a rate axis the coordinate is the DV01-weighted average shock of that curve; on a spot axis it is the spot's own relative move. The **ladder** shifts one risk factor at a time (±20% relative steps for spots).
+8. **Scenario risk factors** (64): USD Treasury, USD SOFR (OIS), EUR ESTR (OIS) and CAD CORRA (OIS) zero rates at 11 pillars each (1M…30Y), the **EURUSD and USDCAD spots**, **three share prices** and their **ATM implied vols** at 5 pillars each (1M…2Y). Rate shocks are **absolute, in bp**; implied-vol shocks are **absolute**, quoted in vol points (PCT) and converted to bp of vol (×100); FX and equity shocks are **relative** (a % move, quoted in PCT and converted to a decimal return); 1-day horizon. The scenario pillars coincide with the curve pillars. A SOFR shock is the Treasury shock plus a SOFR/Treasury basis move; EUR and CAD rates, the two FX spots and the equities have their own moves, partly linked to the Treasury move (USDCAD partly to EURUSD; equities through a market factor that falls when US 10Y yields rise, and the Canadian energy stock partly to USDCAD; implied vols rise when the stock falls, more at the short end).
+9. **Scenario sets:** `VAR_1D` (260 most recent daily shocks), `SVAR_1D` (250 shocks from a fixed stressed window, calibrated to look like 2022) and `STRESS_HYPO` (22 hypothetical shocks: the 12 curve shocks move all four curves, including one +300bp shock that falls outside the grid on purpose; HYP_013 moves SOFR +25bp with Treasury unchanged; HYP_014/015 move EURUSD −10% / +25% (beyond the ±20% grid); HYP_016 moves EUR rates −50bp; HYP_017 moves USDCAD +10%; HYP_018 moves every stock −30% (beyond the grid); HYP_019 moves every stock −10% with USDCAD +5%; HYP_020 moves every stock −20% with every vol +15 points; HYP_021 moves every vol +10 points; HYP_022 moves every stock +5% with every vol −5 points).
+10. **FRTB deltas:** GIRR follows MAR21.19 (forward 1bp bump of each vertex ÷ 0.0001, per unit of rate; one set of vertices per curve, bucketed by the curve's currency). FX follows MAR21.24 and equity MAR21.21 (forward 1% bump ÷ 0.01, per unit relative move; one value per currency pair or issuer, vertex `SPOT`, equity bucket from MAR21.72). **Equity vega** follows MAR21.25: vega × implied vol, allocated to the option-maturity vertices 0.5Y, 1Y, 3Y, 5Y, 10Y (MAR21.12) by a forward vol bump at each vertex. **FO** sends DV01 (positive = loss) and a diagonal key-rate gamma per curve bucket, a delta per 1% and gamma per (1%)² for FX and equity spots, and a vega per vol point and volga per (vol point)² per vol pillar, under its own risk-factor names.
+11. **Taylor** uses the FRTB delta and vega and the FO gamma and volga (configurable). FRTB SA has no gamma (only a curvature charge), which is why the second-order term comes from FO. Cross-gammas (curve × curve, spot × FX, an option's spot × vol **vanna**) are not in either feed, so Taylor ignores them.
+12. The **grid** has one parallel-shift axis **per curve or implied-vol curve** the instrument depends on and one **relative** axis per FX or equity spot, **at most three** (an instrument with more drops its curve axes with the smallest delta; only the option on the CAD stock does, losing its CAD rate axis): 1-D for fixed-rate bonds, single-curve FRNs, swaps and US stocks; 2-D (bilinear) for the SOFR/Treasury FRN and the Canadian stock (price × USDCAD); 3-D (trilinear) for an FX forward (FX spot × base curve × quote curve, 17 × 23 × 23 revaluations) and an equity option (stock × vol curve × discount curve, 17 × 17 × 23; the CAD option: stock × USDCAD × vol). On a rate or vol axis the coordinate is the delta-weighted average shock of that curve; on a spot axis it is the spot's own relative move. The **ladder** shifts one risk factor at a time (±20% relative steps for spots, ±15 vol points for vols).
 13. Grids and ladders are **generated by the engine** by full revaluation, once per day. In production they often come from FO pricers. The `revaluation_tables` interface supports both.
 14. **Pricing:** continuously compounded zero curves with linear interpolation on zero rates and flat extrapolation. PV = dirty PV of cash flows paid after the business date.
     * **Fixed-rate bonds:** ACT/ACT ICMA accrual, FOLLOWING pay-date adjustment on the USNY calendar, backward schedule with short first stub, discounted on the Treasury curve.
@@ -103,9 +103,10 @@ Added in this implementation:
     * **Interest rate swaps:** fixed leg (semi-annual, 30/360) against a floating leg on term SOFR 3M (quarterly, ACT/360, fixed in advance), no notional exchange, MODIFIED_FOLLOWING on USNY. **+ receive fixed, − pay fixed**. Both legs discounted on USD_SOFR. Valuation also reports the **par rate**, so PV = N × (fixed rate − par rate) × annuity.
     * **FX forwards:** PV in the quote currency = N × (S × DF_base(T) − K × DF_quote(T)) = N × DF_quote(T) × (F − K), N = signed **base-currency** amount (**+ buy, − sell**), F = S × DF_base / DF_quote (covered interest parity). Each currency is discounted on its own OIS curve; the spot lag is ignored. K is reported as `fixed_rate` and F as `par_rate`. When the position currency is the base currency (USDCAD in USD) the PV is divided by the (shocked) spot, which makes it convex in S.
     * **Equities:** PV = Q × S, Q = signed **number of shares** (**+ long, − short**). A stock that trades in another currency is converted at the shocked FX spot (CAD stock: Q × S / USDCAD), which adds FX delta (−PV), FX gamma (+2 PV) and an equity × FX cross-gamma (−PV). Dividends, repo/borrow and corporate actions are ignored.
+    * **Equity options:** European calls and puts, Black-Scholes with no dividends: price = S N(d1) − K DF N(d2) (call), with DF from the price currency's OIS curve at expiry and σ the ATM implied vol at expiry (linear in time between vol pillars, flat outside; no smile, so every strike uses the ATM vol). Q = signed **number of contracts** × 100 shares (**+ long, − short**). Shocked vols are floored at 0.01 vol point. A CAD option is converted at the shocked USDCAD like the CAD stock. Shocks are instantaneous: no time decay (theta) over the 1-day horizon.
 15. **VaR** is historical simulation, 99%, taken as the ⌈N·1%⌉-th worst loss (3rd of 260). **ES** is the mean of the ⌈N·2.5%⌉ worst. 10-day figures use √10 scaling. All are configurable.
-16. **Sign conventions:** PnL = scenario PV − base PV; canonical delta = dPV for +1bp (rates) or dPV per 1.00 relative move (FX and equity spots), so PnL ≈ delta × canonical shock for all risk factors.
-17. Every position's PV and every sensitivity is in USD. Instruments priced in another currency (the USDCAD forward, the CAD stock) are converted inside the pricer, scenario by scenario.
+16. **Sign conventions:** PnL = scenario PV − base PV; canonical delta = dPV for +1bp (rates), for +1bp of vol (implied vols) or per 1.00 relative move (FX and equity spots), so PnL ≈ delta × canonical shock for all risk factors.
+17. Every position's PV and every sensitivity is in USD. Instruments priced in another currency (the USDCAD forward, the CAD stock, the CAD option) are converted inside the pricer, scenario by scenario.
 
 ## 4. Conventions
 
@@ -117,19 +118,22 @@ Added in this implementation:
 | FRTB `FX_DELTA` / `EQ_DELTA` | USD per 1.00 relative move (÷0.01 of a forward 1% bump) | unchanged → USD per unit relative move |
 | FO `FX_DELTA` / `EQ_DELTA` | USD per 1% move | × 100 → USD per unit relative move |
 | FO `FX_GAMMA` / `EQ_GAMMA` | USD per (1%)² | × 1e4 → USD per (unit relative)² |
-| Scenario shock `ABSOLUTE/BP` | bp | unchanged (DECIMAL ×1e4, PCT ×100) |
+| FRTB `EQ_VEGA` | vega × implied vol (USD per 1.00 of vol × σ) | × 1e-4 ÷ σ (the option's implied vol) → USD per +1bp of vol |
+| FO `VEGA` / `VOLGA` | USD per vol point / per (vol point)² | × 0.01 / × 1e-4 → per bp of vol / per (bp of vol)² |
+| Scenario shock `ABSOLUTE/BP` | bp | unchanged (DECIMAL ×1e4, PCT ×100: an implied-vol move of +2.5 vol points → +250bp of vol) |
 | Scenario shock `RELATIVE/PCT` | % move (−1.5 = −1.5%) | × 0.01 → decimal return (RELATIVE DECIMAL unchanged) |
 | PnL | n/a | scenario PV − base PV, position currency |
 
 ## 5. The four methods on the sample portfolio
 
-Fourteen positions:
+Eighteen positions:
 
 * **Fixed-rate bonds** (`RATES_BOOK_A/B`): 10M 6% annual 2031 (long), 20M 3.5% 2028 (short), 5M 4.25% 2036 (long).
 * **FRNs** (`FRN_BOOK_C`): 15M SOFR+45bp 2030 (long, single curve), 8M SOFR+20bp 2028 (short, projected on SOFR, discounted on Treasury).
 * **Swaps** (`SWAPS_BOOK_D`): receive 3.60% on 25M to 2030 (seasoned), pay 3.85% on 15M to 2036, receive 3.40% on 40M for 2 years from June 2027 (forward start).
 * **FX forwards** (desk `G10_FX`): buy 10M EUR at 1.1650 for June 2027 and sell 6M EUR at 1.1795 for November 2027 (`FX_BOOK_E`); sell 8M USD for CAD at 1.3890 for September 2027 (`FX_BOOK_F`).
 * **Equities** (`EQUITY_BOOK_G`, desk `EQUITY_CASH`): long 50,000 shares of a US tech stock (182.40 USD), short 60,000 shares of a US bank stock (74.15 USD), long 120,000 shares of a Canadian energy stock (48.60 CAD, reported in USD).
+* **Equity options** (`EQUITY_OPTIONS_BOOK_H`, desk `EQUITY_DERIVATIVES`, 100 shares per contract): long 400 calls on the tech stock, strike 190, June 2027; short 500 puts on the bank stock, strike 70, March 2027; long 600 puts on the Canadian stock, strike 46 CAD, December 2027; short 300 calls on the tech stock, strike 190, December 2026 (one month).
 
 VaR_1D at 99%, in USD:
 
@@ -151,10 +155,15 @@ VaR_1D at 99%, in USD:
 | POS-0013 (short US bank stock) | 145,683 | 145,683 | 145,683 | 145,683 |
 | POS-0014 (long CAD energy stock, in USD) | 174,468 | 175,198 (+0.4%) | 174,386 | 175,405 (+0.5%) |
 | EQUITY_BOOK_G | 336,582 | 336,939 | 336,514 | 336,537 |
+| POS-0015 (long 7M call, tech) | 121,380 | 122,186 | 120,985 | 118,705 (−2.2%) |
+| POS-0016 (short 4M put, bank) | 65,853 | **62,620** (−4.9%) | 66,328 | 65,242 |
+| POS-0017 (long 13M put, CAD stock) | 31,828 | 31,255 (−1.8%) | 31,716 | 31,784 |
+| POS-0018 (short 1M call, tech) | 82,884 | **91,821** (+10.8%) | 84,021 | 84,444 |
+| EQUITY_OPTIONS_BOOK_H | 106,689 | **98,622** (−7.6%) | 106,637 | 108,951 (+2.1%) |
 | USD_RATES desk | 131,592 | 131,760 | 131,567 | 131,738 |
 | G10_FX desk | 89,874 | 89,268 | 89,744 | 89,748 |
-| Portfolio | 410,601 | 409,333 | 410,392 | 410,546 |
-| Portfolio SVaR_1D | 742,530 | 740,493 | 742,251 | 741,404 |
+| Portfolio | 481,670 | 480,587 | 481,017 | 482,004 |
+| Portfolio SVaR_1D | 788,254 | 786,323 | 788,336 | 791,932 |
 
 Each product was added without changing any shock or sensitivity of the existing positions (new
 curves, spots and prices only add rows, drawn from their own random streams), so every desk's numbers
@@ -173,9 +182,14 @@ What the run shows:
 * **Reporting in the base currency makes FX risk convex.** POS-0011 (USDCAD) and POS-0014 (CAD stock) are worth a fixed amount of CAD converted at 1 / USDCAD, so both have positive FX gamma. Their FRTB FX delta (forward bump) is 1% smaller than the central delta, which biases Taylor.
 * **A domestic stock is the simplest risk in the engine.** PV = shares × price, delta = PV, gamma = 0: all four methods give identical PnL, even on the −30% crash that lies outside the grid (linear extrapolation is exact).
 * **A foreign stock has an equity × FX cross-gamma.** For the CAD stock, a −10% price move with USDCAD +5% loses 597,235 under full revaluation; Taylor (−614,574) and the ladder (−617,143) add the two moves separately and miss the +19,908 cross term, while the 2-D grid (price × USDCAD) is exact.
-* **Vector aggregation is where diversification comes from.** The fourteen position VaRs add up to 1.51M, but the portfolio VaR is 410,601 (73% lower): shorts hedge longs scenario by scenario (the short bank stock against the long tech stock, payers against receivers) and the desks are only partly correlated.
+* **An option's risk is four greeks.** POS-0015 (long call) has a delta of +37,429 per 1% (it moves like 20,521 shares), a gamma of +1,254 per (1%)², a vega of +21,855 per vol point and a rho of +177 per bp. Its PV, 611,309, is all time value.
+* **Vanna is the cross-gamma that Taylor and ladders miss.** Stocks and their vols move in opposite directions (correlation −0.72 in the sample), so on loss days the vol rise helps a long call less than vega alone says. On HYP_020 (stocks −20%, vols +15 points) POS-0015 loses 291,534; the ladder (−167,951) and Taylor (−182,854) add the two moves separately and miss a −123k cross term; the 3-D grid is exact on its corner. Over the VaR window the ladder understates the long call's VaR by 2.2%.
+* **FRTB vega needs the implied vol to be converted.** FRTB reports vega × σ; dividing by the option's σ (the engine's own market data) turns it back into dPV per bp of vol. Every option sensitivity reconciles.
+* **Short gamma close to expiry is where Taylor fails.** The short 1-month call has the largest gamma in the book (−2,314 per (1%)²): Taylor overstates its VaR by 10.8% (18.0% for SVaR) and, on the −30% crash, shows a 437k loss where the real PnL is a 106k gain (a short call can at most earn its premium). Its vega also sits on the wrong vol pillar: FRTB puts the vega of a 1-month option on the 0.5Y vertex, which maps to the 6M vol, while the option moves with the 1M vol.
+* **The grid has an axis budget.** The option on the CAD stock depends on the stock, USDCAD, its vol and the CAD curve; the grid keeps three axes and drops the CAD curve (rho about 86 USD per bp), which costs a few hundred USD a day. Grids stay within 1.5% of full revaluation for every option.
+* **Vector aggregation is where diversification comes from.** The eighteen position VaRs add up to 1.81M, but the portfolio VaR is 481,670 (73% lower): shorts hedge longs scenario by scenario (the short bank stock against the long tech stock, the short 1-month call against the long call, payers against receivers) and the desks are only partly correlated.
 * **Taylor's 2.4% gap on POS-0003 is a mapping error, not a gamma error.** FRTB has no 7Y vertex, so scenarios where the 7Y shock is not on the line between 5Y and 10Y are mis-measured.
-* **Extrapolation is flagged, never silent.** The +300bp, +25% EURUSD and −30% equity stresses lie outside the grids; step 10 lists every flagged scenario.
+* **Extrapolation is flagged, never silent.** The +300bp, +25% EURUSD and −30% equity stresses lie outside the grids (for the options, linear extrapolation beyond −20% overstates the long call's loss by 71k); step 10 lists every flagged scenario.
 * **Reconciliation catches stale feeds.** One FO DV01 in the sample data is deliberately 3% stale. Step 06 reports it as the only BREAK.
 
 ## 6. Project layout
@@ -188,10 +202,10 @@ data/convert_treasury_csv.py      swaps in real US Treasury history for VaR/SVaR
 data/*.md                         user guide, methodology, data dictionary and a full sample run report
 src/pnl_engine/
   conventions.py                  calendars, business-day rules, day counts, schedules
-  curves.py                       ZeroCurve, ScenarioShocks, MarketState, interpolation weights
-  frtb.py                         GIRR vertices, FX / equity vertices and buckets, sensitivity and shock unit conventions
+  curves.py                       ZeroCurve, VolCurve, ScenarioShocks, MarketState, interpolation weights
+  frtb.py                         GIRR vertices, FX / equity / vega vertices and buckets, sensitivity and shock unit conventions
   products/                       Instrument interface, FixedRateBond, FloatingRateBond, InterestRateSwap,
-                                  FxForward, Equity, product registry
+                                  FxForward, Equity, EquityOption (Black-Scholes), product registry
   methods/                        full revaluation, Taylor, grid (1-D to 3-D), ladder, bump sensitivities
   risk_measures.py                VaR, ES, Spearman, KS, PLA-style zones
   schemas.py                      source-table contracts (schemas, primary keys)
@@ -221,24 +235,26 @@ python -m pnl_engine
 Free daily SOFR curve history is not published with the Treasury file, so the converter gives the
 SOFR curve the same daily change as Treasury (zero basis); the FRNs' basis risk then only shows in
 HYP_013. Pass `--no-sofr` to write Treasury rows only. Risk factors that are not in the Treasury file
-(EUR ESTR, CAD CORRA, EURUSD, USDCAD and the share prices) keep their existing synthetic values,
-re-attached by scenario number, so every scenario still has all 49 risk factors.
+(EUR ESTR, CAD CORRA, EURUSD, USDCAD, the share prices and the implied vols) keep their existing synthetic
+values, re-attached by scenario number, so every scenario still has all 64 risk factors.
 
 ## 8. Adding the next products
 
-1. Add a terms table to `schemas.py` and to `TERMS_TABLES` in `pipeline/spark_tasks.py` (`frn_terms`, `swap_terms`, `fx_forward_terms` and `equity_terms` are worked examples), and the product's data-quality checks to `pipeline/quality.py`.
+1. Add a terms table to `schemas.py` and to `TERMS_TABLES` in `pipeline/spark_tasks.py` (`frn_terms`, `swap_terms`, `fx_forward_terms`, `equity_terms` and `equity_option_terms` are worked examples), and the product's data-quality checks to `pipeline/quality.py`.
 2. Implement `Instrument.present_value`, `revalue` and `risk_factor_ids` in `products/`, then register the class in `products/registry.py`.
-3. Add the product's risk factors to the shocks source. Spots use `RELATIVE` shocks (`MarketState.relative_rfs` then gives them 1% bumps, a relative grid axis and relative ladder shifts); vols use `ABSOLUTE` shocks.
+3. Add the product's risk factors to the shocks source. Spots use `RELATIVE` shocks (`MarketState.relative_rfs` then gives them 1% bumps, a relative grid axis and relative ladder shifts); vols use `ABSOLUTE` shocks on a vol curve (`curve_id` = the vol surface, `rf_type` EQ_VOL), which gives them a parallel-shift grid axis with `grid.vol_nodes_bp`.
 4. Grid, ladder, Taylor, aggregation and VaR work unchanged. Implement `curve_ids()` so FRTB vertices and grid axes are built per curve.
 
 | Planned product | Pricing / risk-factor notes |
 |---|---|
-| Equity option | Black-Scholes, spot × vol grid, vanna and volga |
+| Commodity forward | forward curve per commodity, relative shocks per delivery month |
+| American / barrier options | tree or PDE pricer; same risk factors as the European option |
 
 ## 9. Limitations and next steps
 
 * No credit spread risk factor yet: bonds are discounted on the Treasury or SOFR curve.
 * Equities: no dividends, repo / stock-borrow cost or corporate actions; FRTB equity repo risk factors are not produced.
+* Equity options: European only, ATM vol only (no smile or skew, no sticky-strike / sticky-delta choice), no dividends, no time decay over the horizon, and no FRTB curvature charge (MAR21.5).
 * FX forwards: the spot date lag (T+2, T+1 for USDCAD) is ignored and there is no cross-currency basis curve. The FRTB FX delta is measured on the pair as quoted (USDCAD), whereas FRTB defines it against the reporting currency (CADUSD), so its sign is opposite.
 * Swaps: term SOFR fixed in advance on the floating leg (not daily SOFR compounded in arrears, the market standard for new SOFR swaps), no payment lag, no amortising or basis swaps.
 * FRNs: no caps/floors, no compounded-in-arrears SOFR, and the index fixing itself is not a risk factor.

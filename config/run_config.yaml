@@ -10,10 +10,10 @@ paths:
 #   SENSITIVITIES_DATA: {type: jdbc, url: "jdbc:sqlserver://host:1433;databaseName=RISK", schema: dbo,
 #         user_env: SENS_DB_USER, password_env: SENS_DB_PASSWORD, driver: com.microsoft.sqlserver.jdbc.SQLServerDriver}
 sources:
-  POSITION_DATA:      {type: csv, path: data/source/position_data}       # positions, bond / FRN / swap / FX forward / equity terms
+  POSITION_DATA:      {type: csv, path: data/source/position_data}       # positions, bond / FRN / swap / FX forward / equity / equity option terms
   SENSITIVITIES_DATA: {type: csv, path: data/source/sensitivities_data}  # FRTB SA + front-office sensitivities
   SHOCKS_DATA:        {type: csv, path: data/source/shocks_data}         # risk factors, scenario sets, shocks
-  REFERENCE:          {type: csv, path: data/source/reference}           # curves, FX spots, equity prices, holidays, rate fixings, RF name mapping
+  REFERENCE:          {type: csv, path: data/source/reference}           # curves, FX spots, equity prices + implied vols, holidays, fixings, RF names
 
 spark:
   master: "local[*]"
@@ -34,11 +34,15 @@ grid:
   # FX / equity spot axis (RELATIVE_SHIFT, decimal moves): FX forwards get a 3-D grid spot x base curve x quote curve,
   # a US stock a 1-D grid on its price, the CAD stock a 2-D grid price x USDCAD
   relative_nodes: [-0.20, -0.15, -0.10, -0.07, -0.05, -0.03, -0.02, -0.01, 0.0, 0.01, 0.02, 0.03, 0.05, 0.07, 0.10, 0.15, 0.20]
+  # implied-vol axis (parallel shift of the vol term structure, bp of vol: +500 = +5 vol points): an equity option
+  # gets a 3-D grid stock x vol x discount curve (an option on the CAD stock: stock x USDCAD x vol, max 3 axes)
+  vol_nodes_bp: [-1500, -1000, -700, -500, -300, -200, -100, -50, 0, 50, 100, 200, 300, 500, 700, 1000, 1500]
   extrapolation: LINEAR_FLAG # LINEAR_FLAG | FLAT_FLAG | ERROR
 
 ladder:
   shifts_bp: [-250, -200, -150, -100, -75, -50, -40, -30, -20, -10, -5, 0, 5, 10, 20, 30, 40, 50, 75, 100, 150, 200, 250]
   relative_shifts: [-0.20, -0.15, -0.10, -0.07, -0.05, -0.03, -0.02, -0.01, 0.0, 0.01, 0.02, 0.03, 0.05, 0.07, 0.10, 0.15, 0.20]  # FX and equity spot ladders
+  vol_shifts_bp: [-1500, -1000, -700, -500, -300, -200, -100, -50, 0, 50, 100, 200, 300, 500, 700, 1000, 1500]  # implied-vol ladders
   extrapolation: LINEAR_FLAG
 
 risk_measures:
@@ -51,7 +55,7 @@ risk_measures:
 
 reconciliation:
   rel_tolerance: 0.01         # 1% of engine value ...
-  abs_tolerance: 0.50         # ... or USD 0.50 per bp (per unit relative move for FX and equity), whichever is larger
+  abs_tolerance: 0.50         # ... or USD 0.50 per canonical unit (bp, bp of vol, unit relative move), whichever is larger
 
 reporting:
   explain_position: POS-0001

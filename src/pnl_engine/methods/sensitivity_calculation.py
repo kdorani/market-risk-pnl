@@ -6,7 +6,8 @@ weights that define the grid coordinate. Canonical conventions:
 * delta_per_bp  = dPV for a +1bp shift  (negative for a long bond)
 * gamma_per_bp2 = d2PV / d(bp)^2
 For FX spot risk factors (relative shocks) the same columns hold dPV per unit relative move
-and d2PV per (unit relative move)^2.
+and d2PV per (unit relative move)^2; for implied-vol risk factors dPV per +1bp of vol (vega) and
+d2PV per (bp of vol)^2 (volga).
 """
 
 from __future__ import annotations
@@ -49,7 +50,7 @@ def bumped_rf_sensitivities(
 def frtb_fx_deltas(instrument, market: MarketState, bump_rel: float = 0.01, prefix: str = "FX.") -> pd.DataFrame:
     """FRTB FX delta (MAR21.24): forward 1% relative bump of each FX spot risk factor,
     s = (V(1.01 FX) - V(FX)) / 0.01, i.e. per unit of relative move. With prefix "EQ." the same
-    definition gives the FRTB equity delta (MAR21.25)."""
+    definition gives the FRTB equity delta (MAR21.21)."""
     fx_rfs = [rf for rf in instrument.risk_factor_ids(market) if market.is_relative_rf(rf) and rf.startswith(prefix)]
     if not fx_rfs:
         return pd.DataFrame(columns=["rf_id", "delta_per_unit"])
@@ -83,5 +84,32 @@ def frtb_vertex_deltas(
 
 
 def frtb_eq_deltas(instrument, market: MarketState, bump_rel: float = 0.01) -> pd.DataFrame:
-    """FRTB equity delta (MAR21.25): (V(1.01 EQ) - V(EQ)) / 0.01 per equity spot risk factor."""
+    """FRTB equity delta (MAR21.21): (V(1.01 EQ) - V(EQ)) / 0.01 per equity spot risk factor."""
     return frtb_fx_deltas(instrument, market, bump_rel, prefix="EQ.")
+
+
+def frtb_eq_vegas(
+    instrument, market: MarketState, vertex_labels: list[str], vertex_tenors: np.ndarray,
+    bump_bp: float = 1.0,
+) -> pd.DataFrame:
+    """FRTB equity vega (MAR21.25): vega x implied vol, per option-maturity vertex.
+
+    The option's vega is allocated to the vega vertices (0.5Y, 1Y, 3Y, 5Y, 10Y) by a forward bump
+    of the implied vol at each vertex (triangular basis on the vertex grid, flat outside it), so an
+    option between two vertices splits its vega linearly and one before 0.5Y puts all of it on 0.5Y.
+
+    Returns ``vega_per_bp`` (dPV per +1bp of vol at that vertex, the engine's canonical unit),
+    ``implied_vol`` (decimal, the option's vol at expiry) and ``frtb_value`` = vega per unit of vol
+    x implied vol, the number FRTB reports.
+    """
+    cols = ["vertex", "vega_per_bp", "implied_vol", "frtb_value"]
+    if not hasattr(instrument, "pv_with_vol_basis_shifts"):
+        return pd.DataFrame(columns=cols)
+    n = len(vertex_tenors)
+    shifts = np.vstack([np.zeros(n), np.eye(n) * bump_bp])
+    pv = instrument.pv_with_vol_basis_shifts(market, np.asarray(vertex_tenors), shifts)
+    vega_bp = (pv[1:] - pv[0]) / bump_bp
+    vol = instrument.implied_vol(market)
+    out = pd.DataFrame({"vertex": vertex_labels, "vega_per_bp": vega_bp, "implied_vol": vol,
+                        "frtb_value": vega_bp * 1e4 * vol})
+    return out[out["vega_per_bp"].abs() > 1e-9].reset_index(drop=True)

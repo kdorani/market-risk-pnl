@@ -10,6 +10,7 @@ from pyspark.sql import functions as F
 
 from ..frtb import (
     EQ_BUCKETS,
+    EQ_VEGA_VERTICES,
     EQ_VERTEX,
     FX_VERTEX,
     GIRR_VERTICES,
@@ -210,6 +211,56 @@ def run_quality_checks(ctx: RunContext, t: dict[str, DataFrame]) -> pd.DataFrame
                    fx_needed.withColumn("_rf", F.concat(F.lit("FX."), "fx_pair", F.lit(".SPOT"))), fx_rfs,
                    [("_rf", "rf_id")], ["instrument_id", "fx_pair"]))
 
+    # ---- equity options
+    opt_terms, vols = t["equity_option_terms"], t["equity_vol_surfaces"]
+    opts = pos.filter(F.col("product_type") == "EQUITY_OPTION")
+    add(_anti_join("positions", "equity_option_has_terms", "ERROR", opts, opt_terms,
+                   [("instrument_id", "instrument_id")], ["position_id", "instrument_id"]))
+    add(_bad_rows("equity_option_terms", "option_type_valid", "ERROR", opt_terms,
+                  ~_in_list("option_type", ["CALL", "PUT"]), ["instrument_id", "option_type"]))
+    add(_bad_rows("equity_option_terms", "exercise_style_supported", "ERROR", opt_terms,
+                  F.col("exercise_style") != "EUROPEAN", ["instrument_id", "exercise_style"]))
+    add(_bad_rows("equity_option_terms", "strike_positive", "ERROR", opt_terms,
+                  F.col("strike") <= 0, ["instrument_id", "strike"]))
+    add(_bad_rows("equity_option_terms", "contract_multiplier_positive", "ERROR", opt_terms,
+                  F.col("contract_multiplier") <= 0, ["instrument_id", "contract_multiplier"]))
+    add(_bad_rows("equity_option_terms", "not_expired", "ERROR", opt_terms,
+                  F.col("expiry_date") <= F.lit(ctx.cfg.business_date), ["instrument_id", "expiry_date"]))
+    add(_anti_join("equity_option_terms", "underlying_price_exists", "ERROR", opt_terms, eq_px,
+                   [("equity_id", "equity_id")], ["instrument_id", "equity_id"]))
+    opt_px = opt_terms.alias("o").join(eq_px.alias("p"), "equity_id")
+    add(_bad_rows("equity_option_terms", "price_currency_matches_prices", "ERROR", opt_px,
+                  F.col("o.price_currency") != F.col("p.currency"), ["instrument_id", "price_currency"]))
+    add(_bad_rows("equity_option_terms", "strike_within_50pct_of_spot", "WARN", opt_px,
+                  F.abs(F.col("o.strike") / F.col("p.price") - 1) > 0.5, ["instrument_id", "strike", "price"]))
+    add(_anti_join("equity_option_terms", "spot_risk_factor_exists", "ERROR",
+                   opt_terms.withColumn("_rf", F.concat(F.lit("EQ."), "equity_id", F.lit(".SPOT"))), eq_rfs,
+                   [("_rf", "rf_id")], ["instrument_id", "equity_id"]))
+    add(_anti_join("equity_option_terms", "vol_surface_exists", "ERROR", opt_terms, vols,
+                   [("equity_id", "equity_id")], ["instrument_id", "equity_id"]))
+    vol_rfs = t["risk_factors"].filter(F.col("rf_type") == "EQ_VOL")
+    add(_anti_join("equity_vol_surfaces", "vol_risk_factors_exist", "ERROR", vols, vol_rfs,
+                   [("vol_surface_id", "curve_id")], ["equity_id", "vol_surface_id"]))
+    add(_anti_join("equity_option_terms", "discount_curve_exists", "ERROR", opt_terms, t["yield_curves"],
+                   [("discount_curve_id", "curve_id")], ["instrument_id", "discount_curve_id"]))
+    opt_curve = opt_terms.alias("o").join(curve_ccy.alias("c"), F.col("o.discount_curve_id") == F.col("c.curve_id"))
+    add(_bad_rows("equity_option_terms", "discount_curve_in_price_currency", "ERROR", opt_curve,
+                  F.col("c.currency") != F.col("o.price_currency"), ["instrument_id", "discount_curve_id"]))
+    add(_bad_rows("equity_option_terms", "frtb_bucket_valid", "ERROR", opt_terms,
+                  ~_in_list("frtb_bucket", EQ_BUCKETS), ["instrument_id", "frtb_bucket"]))
+    pos_opt = opts.alias("p").join(opt_terms.alias("o"), "instrument_id")
+    add(_bad_rows("positions", "equity_option_fx_pair_converts_currency", "ERROR", pos_opt,
+                  (F.col("p.currency") != F.col("o.price_currency")) & ~F.coalesce(F.col("o.fx_pair"), F.lit("")).isin(
+                      F.concat("p.currency", "o.price_currency"), F.concat("o.price_currency", "p.currency")),
+                  ["position_id", "fx_pair"]))
+    opt_fx = opt_terms.filter(F.col("fx_pair").isNotNull())
+    add(_anti_join("equity_option_terms", "fx_spot_rate_exists", "ERROR", opt_fx, spots,
+                   [("fx_pair", "currency_pair")], ["instrument_id", "fx_pair"]))
+    add(_bad_rows("equity_vol_surfaces", "implied_vol_in_range", "ERROR", vols,
+                  (F.col("implied_vol") <= 0.01) | (F.col("implied_vol") > 2.0), ["equity_id", "tenor_label", "implied_vol"]))
+    add(_bad_rows("equity_vol_surfaces", "tenor_positive", "ERROR", vols, F.col("tenor_years") <= 0,
+                  ["equity_id", "tenor_label"]))
+
     add(_bad_rows("rate_fixings", "rate_in_range", "ERROR", fix,
                   (F.col("rate") < -0.05) | (F.col("rate") > 0.25), ["index_id", "fixing_date", "rate"]))
 
@@ -276,7 +327,14 @@ def run_quality_checks(ctx: RunContext, t: dict[str, DataFrame]) -> pd.DataFrame
     add(_bad_rows("frtb_sensitivities", "fx_vertex_is_spot", "ERROR", frtb,
                   (F.col("risk_class") == "FX") & (F.col("vertex") != FX_VERTEX), ["position_id", "vertex"]))
     add(_bad_rows("frtb_sensitivities", "eq_vertex_is_spot", "ERROR", frtb,
-                  (F.col("risk_class") == "EQ") & (F.col("vertex") != EQ_VERTEX), ["position_id", "vertex"]))
+                  (F.col("risk_class") == "EQ") & (F.col("risk_type") == "DELTA") & (F.col("vertex") != EQ_VERTEX),
+                  ["position_id", "vertex"]))
+    add(_bad_rows("frtb_sensitivities", "eq_vega_vertex_valid", "ERROR", frtb,
+                  (F.col("risk_class") == "EQ") & (F.col("risk_type") == "VEGA") & ~_in_list("vertex", EQ_VEGA_VERTICES),
+                  ["position_id", "vertex"]))
+    add(_bad_rows("frtb_sensitivities", "eq_risk_type_supported", "ERROR", frtb,
+                  (F.col("risk_class") == "EQ") & ~_in_list("risk_type", ["DELTA", "VEGA"]),
+                  ["position_id", "risk_type"]))
     add(_bad_rows("frtb_sensitivities", "risk_class_supported", "ERROR", frtb,
                   ~_in_list("risk_class", ["GIRR", "FX", "EQ"]), ["position_id", "risk_class"]))
     add(_anti_join("frtb_sensitivities", "position_exists", "ERROR", frtb, pos,

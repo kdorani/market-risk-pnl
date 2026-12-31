@@ -78,6 +78,13 @@ SOURCE_TABLES: list[SourceTable] = [
         ("country", S, True), ("sector", S, True), ("market_cap", S, True), ("frtb_bucket", S, False),
         ("fx_pair", S, True),
     ), ("business_date", "instrument_id")),
+    SourceTable("equity_option_terms", "POSITION_DATA", "equity_option_terms", _schema(
+        ("business_date", DT, False), ("instrument_id", S, False), ("equity_id", S, False),
+        ("option_type", S, False), ("exercise_style", S, False), ("strike", D, False),
+        ("expiry_date", DT, False), ("contract_multiplier", D, False), ("price_currency", S, False),
+        ("discount_curve_id", S, False), ("settlement_type", S, True), ("exchange", S, True),
+        ("frtb_bucket", S, False), ("fx_pair", S, True),
+    ), ("business_date", "instrument_id")),
     # ------------------------------------------------------------- sensitivities
     SourceTable("fo_sensitivities", "SENSITIVITIES_DATA", "fo_sensitivities", _schema(
         ("business_date", DT, False), ("position_id", S, False), ("trade_id", S, False),
@@ -129,6 +136,11 @@ SOURCE_TABLES: list[SourceTable] = [
         ("business_date", DT, False), ("equity_id", S, False), ("price", D, False),
         ("currency", S, False), ("source", S, True),
     ), ("business_date", "equity_id")),
+    SourceTable("equity_vol_surfaces", "REFERENCE", "equity_vol_surfaces", _schema(
+        ("business_date", DT, False), ("equity_id", S, False), ("vol_surface_id", S, False),
+        ("tenor_label", S, False), ("tenor_years", D, False), ("implied_vol", D, False),
+        ("vol_type", S, False), ("source", S, True),
+    ), ("business_date", "equity_id", "tenor_label")),
     SourceTable("rf_name_mapping", "REFERENCE", "rf_name_mapping", _schema(
         ("source_system", S, False), ("source_risk_factor", S, False), ("rf_id", S, False),
         ("mapping_status", S, False), ("effective_from", DT, False),

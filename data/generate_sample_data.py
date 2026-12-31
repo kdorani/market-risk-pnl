@@ -8,7 +8,8 @@ made stale to show a reconciliation break.
 
 Treasury shocks are drawn first from the main seed, so adding the SOFR curve (drawn from a
 separate stream) leaves every Treasury shock, and the fixed-rate bonds' results, unchanged. The
-EUR curve and the EURUSD spot (for the FX forwards) use a third stream for the same reason.
+EUR curve and the EURUSD spot (for the FX forwards) use a third stream for the same reason, and so
+do the CAD curve / USDCAD, the equity prices and the equity implied vols (streams SEED+4/+5/+6).
 
 Run from the project root:  python data/generate_sample_data.py
 """
@@ -26,8 +27,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from pnl_engine.conventions import HolidayCalendar  # noqa: E402
-from pnl_engine.curves import MarketState, ZeroCurve  # noqa: E402
+from pnl_engine.curves import MarketState, VolCurve, ZeroCurve  # noqa: E402
 from pnl_engine.frtb import (  # noqa: E402
+    EQ_VEGA_VERTEX_LABELS,
+    EQ_VEGA_VERTEX_TENORS,
     GIRR_VERTEX_LABELS,
     GIRR_VERTEX_TENORS,
     fx_bucket,
@@ -36,6 +39,7 @@ from pnl_engine.frtb import (  # noqa: E402
 from pnl_engine.methods import (  # noqa: E402
     bumped_rf_sensitivities,
     frtb_eq_deltas,
+    frtb_eq_vegas,
     frtb_fx_deltas,
     frtb_vertex_deltas,
 )
@@ -68,6 +72,14 @@ EQUITIES = {
                        "ENERGY", "7", CAD_PAIR, 48.60, 0.80, 1.30, 2.20, -0.6),
 }
 EQ_RFS = {e: f"EQ.{e}.SPOT" for e in EQUITIES}
+# ATM implied vol term structures (decimal) per underlying; no smile: every strike uses the ATM vol
+VOL_TENORS = ["1M", "3M", "6M", "1Y", "2Y"]
+EQ_VOLS = {"DEMO_TECH_US": [0.340, 0.320, 0.310, 0.300, 0.295],
+           "DEMO_BANK_US": [0.270, 0.260, 0.255, 0.250, 0.245],
+           "DEMO_ENERGY_CA": [0.310, 0.300, 0.290, 0.280, 0.275]}
+VOL_RFS = {e: [f"EQ.{e}.VOL.{t}" for t in VOL_TENORS] for e in EQ_VOLS}
+# a 1-day vol move is largest at the short end: loading of each pillar on the common vol move
+VOL_LOADINGS = np.array([1.50, 1.25, 1.00, 0.80, 0.60])
 # pair -> (spot, risk factor, currency of the risk factor's bucket, description)
 FX_SPOTS = {FX_PAIR: (FX_SPOT, FX_RF, "EUR", "EURUSD spot (USD per EUR), relative move in percent"),
             CAD_PAIR: (CAD_SPOT, CAD_RF, "CAD", "USDCAD spot (CAD per USD), relative move in percent")}
@@ -221,8 +233,24 @@ def equity_history(rng, tsy: np.ndarray, usdcad_pct: np.ndarray, n_days: int, ma
     return np.round(np.column_stack(cols), 4)
 
 
+def vol_history(rng, eq_pct: np.ndarray, n_days: int, leverage, vol_of_vol, idio, df, jumps=None) -> np.ndarray:
+    """Implied-vol changes (vol points) for one window, shape (n_days, n_equities, n_vol_tenors).
+
+    Vol rises when the stock falls (leverage effect: -leverage vol points per 1% return) and moves with a
+    common market vol factor; both are largest at the short end (VOL_LOADINGS), plus a small own move.
+    """
+    common = _student_t(rng, df, n_days) * vol_of_vol
+    for day, size in (jumps or {}).items():
+        common[day] += size
+    out = np.zeros((n_days, len(EQ_VOLS), len(VOL_TENORS)))
+    for k in range(len(EQ_VOLS)):
+        level = -leverage * eq_pct[:, k] + common
+        out[:, k, :] = level[:, None] * VOL_LOADINGS + _student_t(rng, df, (n_days, len(VOL_TENORS))) * idio
+    return np.round(out, 4)
+
+
 # ---------------------------------------------------------------------------
-# Position data: positions, bond / FRN / swap / FX forward / equity terms
+# Position data: positions, bond / FRN / swap / FX forward / equity / equity option terms
 # ---------------------------------------------------------------------------
 POSITIONS = [
     # position_id, trade_id, book, desk, product_type, instrument, notional, trade_date
@@ -244,6 +272,26 @@ POSITIONS = [
     ("POS-0012", "TRD-EQ-0012", "EQUITY_BOOK_G", "EQUITY_CASH", "EQUITY", "DEMO-EQ-TECH-US", 50_000, "2026-06-10"),
     ("POS-0013", "TRD-EQ-0013", "EQUITY_BOOK_G", "EQUITY_CASH", "EQUITY", "DEMO-EQ-BANK-US", -60_000, "2026-10-21"),
     ("POS-0014", "TRD-EQ-0014", "EQUITY_BOOK_G", "EQUITY_CASH", "EQUITY", "DEMO-EQ-ENERGY-CA", 120_000, "2026-08-04"),
+    # equity options: notional = signed number of CONTRACTS (100 shares each), + long / - short; PV in USD
+    ("POS-0015", "TRD-EQO-0015", "EQUITY_OPTIONS_BOOK_H", "EQUITY_DERIVATIVES", "EQUITY_OPTION",
+     "DEMO-EQO-TECH-C190-20270618", 400, "2026-09-14"),
+    ("POS-0016", "TRD-EQO-0016", "EQUITY_OPTIONS_BOOK_H", "EQUITY_DERIVATIVES", "EQUITY_OPTION",
+     "DEMO-EQO-BANK-P70-20270319", -500, "2026-10-07"),
+    ("POS-0017", "TRD-EQO-0017", "EQUITY_OPTIONS_BOOK_H", "EQUITY_DERIVATIVES", "EQUITY_OPTION",
+     "DEMO-EQO-ENERGY-P46-20271217", 600, "2026-07-20"),
+    ("POS-0018", "TRD-EQO-0018", "EQUITY_OPTIONS_BOOK_H", "EQUITY_DERIVATIVES", "EQUITY_OPTION",
+     "DEMO-EQO-TECH-C190-20261218", -300, "2026-11-02"),
+]
+EQUITY_OPTION_TERMS = [
+    # instrument, underlying, CALL/PUT, strike (price ccy), expiry, discount curve
+    # POS-0015: long 7-month call, 4% out of the money: long gamma and vega
+    ("DEMO-EQO-TECH-C190-20270618", "DEMO_TECH_US", "CALL", 190.0, "2027-06-18", SOFR_CURVE_ID),
+    # POS-0016: short 4-month put, 6% out of the money: sold downside protection (short gamma and vega)
+    ("DEMO-EQO-BANK-P70-20270319", "DEMO_BANK_US", "PUT", 70.0, "2027-03-19", SOFR_CURVE_ID),
+    # POS-0017: long 13-month put on the CAD stock (a hedge of POS-0014), priced in CAD, reported in USD
+    ("DEMO-EQO-ENERGY-P46-20271217", "DEMO_ENERGY_CA", "PUT", 46.0, "2027-12-17", CAD_CURVE_ID),
+    # POS-0018: short 1-month call close to the money: the most convex position in the book
+    ("DEMO-EQO-TECH-C190-20261218", "DEMO_TECH_US", "CALL", 190.0, "2026-12-18", SOFR_CURVE_ID),
 ]
 BOND_TERMS = [
     # instrument, isin, issuer, issue, maturity, coupon, freq
@@ -298,6 +346,7 @@ def main() -> None:
     rng_fx = np.random.default_rng(SEED + 3)  # EUR curve + EURUSD spot: their own stream too
     rng_cad = np.random.default_rng(SEED + 4)  # CAD curve + USDCAD spot: and their own
     rng_eq = np.random.default_rng(SEED + 5)  # equity spots: and their own
+    rng_vol = np.random.default_rng(SEED + 6)  # equity implied vols: and their own
     bd = BUSINESS_DATE.isoformat()
     for sub in ("position_data", "sensitivities_data", "shocks_data", "reference"):
         (SRC / sub).mkdir(parents=True, exist_ok=True)
@@ -324,6 +373,11 @@ def main() -> None:
                   for pair, (spot, _, _, _) in FX_SPOTS.items()]).to_csv(SRC / "reference" / "fx_spot_rates.csv", index=False)
     pd.DataFrame([{"business_date": bd, "equity_id": e, "price": v[9], "currency": v[3], "source": "SYNTHETIC_DEMO"}
                   for e, v in EQUITIES.items()]).to_csv(SRC / "reference" / "equity_prices.csv", index=False)
+    pd.DataFrame([{"business_date": bd, "equity_id": e, "vol_surface_id": MarketState.vol_surface_id(e),
+                   "tenor_label": t, "tenor_years": round(tenor_label_to_years(t), 6), "implied_vol": v,
+                   "vol_type": "ATM", "source": "SYNTHETIC_DEMO"}
+                  for e, vols in EQ_VOLS.items() for t, v in zip(VOL_TENORS, vols, strict=True)]
+                 ).to_csv(SRC / "reference" / "equity_vol_surfaces.csv", index=False)
     fixings = sofr_fixings(cal)
     pd.DataFrame(fixings).to_csv(SRC / "reference" / "rate_fixings.csv", index=False)
 
@@ -336,6 +390,8 @@ def main() -> None:
               "mapping_status": "ACTIVE", "effective_from": "2024-01-01"} for pair, (_, rf, _, _) in FX_SPOTS.items()]
         + [{"source_system": "FO", "source_risk_factor": f"{e}.SPOT", "rf_id": rf,
             "mapping_status": "ACTIVE", "effective_from": "2024-01-01"} for e, rf in EQ_RFS.items()]
+        + [{"source_system": "FO", "source_risk_factor": rf.split(".", 1)[1], "rf_id": rf,
+            "mapping_status": "ACTIVE", "effective_from": "2024-01-01"} for rfs in VOL_RFS.values() for rf in rfs]
     ).to_csv(SRC / "reference" / "rf_name_mapping.csv", index=False)
 
     # ---------------- Shocks data
@@ -351,6 +407,11 @@ def main() -> None:
         + [{"rf_id": EQ_RFS[e], "risk_class": "EQ", "rf_type": "EQ_SPOT", "currency": v[3], "curve_id": None,
             "tenor_label": None, "tenor_years": None, "shock_type": "RELATIVE", "shock_unit": "PCT",
             "description": f"{v[2]} share price ({v[3]}), relative move in percent"} for e, v in EQUITIES.items()]
+        + [{"rf_id": rf, "risk_class": "EQ", "rf_type": "EQ_VOL", "currency": EQUITIES[e][3],
+            "curve_id": MarketState.vol_surface_id(e), "tenor_label": t,
+            "tenor_years": round(tenor_label_to_years(t), 6), "shock_type": "ABSOLUTE", "shock_unit": "PCT",
+            "description": f"{EQUITIES[e][2]} ATM implied vol {t}, absolute change in vol points"}
+           for e, rfs in VOL_RFS.items() for t, rf in zip(VOL_TENORS, rfs, strict=True)]
     ).to_csv(SRC / "shocks_data" / "risk_factors.csv", index=False)
 
     var_dates = cal.business_days(date(2025, 11, 1), BUSINESS_DATE)[-260:]
@@ -381,23 +442,31 @@ def main() -> None:
     var_eq = equity_history(rng_eq, var_shocks, var_cadfx, len(var_dates), 0.90, 0.03, 5.0, 0)
     svar_eq = equity_history(rng_eq, svar_shocks, svar_cadfx, len(svar_dates), 1.50, 0.08, 3.5, 1,
                              jumps={40: -4.0, 175: 5.5})
+    # implied-vol changes (vol points), from their own stream; linked to the equity returns (leverage)
+    var_vol = vol_history(rng_vol, var_eq, len(var_dates), 0.35, 0.55, 0.20, 5.0)
+    svar_vol = vol_history(rng_vol, svar_eq, len(svar_dates), 0.50, 1.00, 0.35, 3.5, jumps={40: 3.0, 175: -2.5})
     zero, flat = np.zeros(len(TENORS)), np.ones(len(TENORS))
     no_eq, eq_flat = np.zeros(len(EQUITIES)), np.ones(len(EQUITIES))
-    # rate stresses move all four curves (global rates move), FX and equities unchanged
-    hypo = [(name, s, s, s, s, 0.0, 0.0, no_eq) for name, s in hypothetical_shocks()]
+    no_vol, vol_flat = np.zeros((len(EQ_VOLS), len(VOL_TENORS))), np.ones((len(EQ_VOLS), len(VOL_TENORS)))
+    # rate stresses move all four curves (global rates move), FX, equities and vols unchanged
+    hypo = [(name, s, s, s, s, 0.0, 0.0, no_eq, no_vol) for name, s in hypothetical_shocks()]
     hypo += [
-        ("SOFR_UP_25BP_TSY_UNCHANGED_BASIS", zero, 25.0 * flat, zero, zero, 0.0, 0.0, no_eq),
-        ("EURUSD_DOWN_10PCT", zero, zero, zero, zero, -10.0, 0.0, no_eq),
-        ("EURUSD_UP_25PCT_BEYOND_GRID", zero, zero, zero, zero, 25.0, 0.0, no_eq),
-        ("EUR_DOWN_50BP_USD_UNCHANGED", zero, zero, -50.0 * flat, zero, 0.0, 0.0, no_eq),
-        ("USDCAD_UP_10PCT_CAD_WEAKER", zero, zero, zero, zero, 0.0, 10.0, no_eq),
-        ("EQUITY_CRASH_DOWN_30PCT_BEYOND_GRID", zero, zero, zero, zero, 0.0, 0.0, -30.0 * eq_flat),
-        ("EQUITY_DOWN_10PCT_USDCAD_UP_5PCT", zero, zero, zero, zero, 0.0, 5.0, -10.0 * eq_flat),
+        ("SOFR_UP_25BP_TSY_UNCHANGED_BASIS", zero, 25.0 * flat, zero, zero, 0.0, 0.0, no_eq, no_vol),
+        ("EURUSD_DOWN_10PCT", zero, zero, zero, zero, -10.0, 0.0, no_eq, no_vol),
+        ("EURUSD_UP_25PCT_BEYOND_GRID", zero, zero, zero, zero, 25.0, 0.0, no_eq, no_vol),
+        ("EUR_DOWN_50BP_USD_UNCHANGED", zero, zero, -50.0 * flat, zero, 0.0, 0.0, no_eq, no_vol),
+        ("USDCAD_UP_10PCT_CAD_WEAKER", zero, zero, zero, zero, 0.0, 10.0, no_eq, no_vol),
+        ("EQUITY_CRASH_DOWN_30PCT_BEYOND_GRID", zero, zero, zero, zero, 0.0, 0.0, -30.0 * eq_flat, no_vol),
+        ("EQUITY_DOWN_10PCT_USDCAD_UP_5PCT", zero, zero, zero, zero, 0.0, 5.0, -10.0 * eq_flat, no_vol),
+        # equity-option stresses: a crash with a vol spike (spot x vol cross term), a pure vol move, a calm rally
+        ("EQUITY_DOWN_20PCT_VOL_UP_15PTS", zero, zero, zero, zero, 0.0, 0.0, -20.0 * eq_flat, 15.0 * vol_flat),
+        ("VOL_UP_10PTS_EQUITY_UNCHANGED", zero, zero, zero, zero, 0.0, 0.0, no_eq, 10.0 * vol_flat),
+        ("EQUITY_UP_5PCT_VOL_DOWN_5PTS", zero, zero, zero, zero, 0.0, 0.0, 5.0 * eq_flat, -5.0 * vol_flat),
     ]
 
     scen_rows = []
 
-    def add(set_id, scen_id, scen_date, name, tsy, sofr, eur, cad, fx_pct, cadfx_pct, eq_pct):
+    def add(set_id, scen_id, scen_date, name, tsy, sofr, eur, cad, fx_pct, cadfx_pct, eq_pct, vol_pts):
         for curve_short, ccy, shocks in (("TSY", "USD", tsy), ("SOFR", "USD", sofr), ("ESTR", "EUR", eur),
                                          ("CORRA", "CAD", cad)):
             for lab, s in zip(TENORS, shocks, strict=True):
@@ -410,13 +479,18 @@ def main() -> None:
             scen_rows.append({"business_date": bd, "scenario_set": set_id, "scenario_id": scen_id,
                               "scenario_date": scen_date, "scenario_name": name, "rf_id": rf,
                               "shock_value": round(float(value), 4), "shock_unit": "PCT"})
+        for k, rfs in enumerate(VOL_RFS.values()):  # implied vols: absolute change in vol points
+            for j, rf in enumerate(rfs):
+                scen_rows.append({"business_date": bd, "scenario_set": set_id, "scenario_id": scen_id,
+                                  "scenario_date": scen_date, "scenario_name": name, "rf_id": rf,
+                                  "shock_value": round(float(vol_pts[k, j]), 4), "shock_unit": "PCT"})
 
     for i, row in enumerate(zip(var_dates, var_shocks, var_sofr, var_eur, var_cad, var_fx, var_cadfx, var_eq,
-                                strict=True), start=1):
+                                var_vol, strict=True), start=1):
         d = row[0]
         add("VAR_1D", f"VAR_{i:03d}", d.isoformat(), f"HIST_1D_{d.isoformat()}", *row[1:])
     for i, row in enumerate(zip(svar_dates, svar_shocks, svar_sofr, svar_eur, svar_cad, svar_fx, svar_cadfx,
-                                svar_eq, strict=True), start=1):
+                                svar_eq, svar_vol, strict=True), start=1):
         d = row[0]
         add("SVAR_1D", f"SVAR_{i:03d}", d.isoformat(), f"STRESSED_1D_{d.isoformat()}", *row[1:])
     for i, (name, *shocks) in enumerate(hypo, start=1):
@@ -430,7 +504,7 @@ def main() -> None:
         {"business_date": bd, "scenario_set": "SVAR_1D", "description": "1-day shocks from the stressed window (calibrated to resemble the 2022 rate-hike period)",
          "window_start": svar_dates[0].isoformat(), "window_end": svar_dates[-1].isoformat(),
          "horizon_days": 1, "n_scenarios": len(svar_dates), "data_origin": "SYNTHETIC"},
-        {"business_date": bd, "scenario_set": "STRESS_HYPO", "description": "Hypothetical parallel, curve-shape, basis, FX and equity stresses",
+        {"business_date": bd, "scenario_set": "STRESS_HYPO", "description": "Hypothetical parallel, curve-shape, basis, FX, equity and implied-vol stresses",
          "window_start": "", "window_end": "", "horizon_days": 1, "n_scenarios": len(hypo),
          "data_origin": "SYNTHETIC"},
     ]).to_csv(SRC / "shocks_data" / "scenario_sets.csv", index=False)
@@ -484,6 +558,14 @@ def main() -> None:
         for e, v in EQUITIES.items()
     ])
     eq_df.to_csv(SRC / "position_data" / "equity_terms.csv", index=False)
+    opt_df = pd.DataFrame([
+        {"business_date": bd, "instrument_id": i, "equity_id": e, "option_type": cp, "exercise_style": "EUROPEAN",
+         "strike": k, "expiry_date": exp, "contract_multiplier": 100.0, "price_currency": EQUITIES[e][3],
+         "discount_curve_id": curve, "settlement_type": "PHYSICAL", "exchange": EQUITIES[e][4],
+         "frtb_bucket": EQUITIES[e][7], "fx_pair": EQUITIES[e][8]}
+        for i, e, cp, k, exp, curve in EQUITY_OPTION_TERMS
+    ])
+    opt_df.to_csv(SRC / "position_data" / "equity_option_terms.csv", index=False)
 
     # ---------------- Sensitivities computed with each source system's convention
     tenors_y = np.array([tenor_label_to_years(t) for t in TENORS])
@@ -492,10 +574,14 @@ def main() -> None:
         curves[cid] = ZeroCurve(cid, ccy, tuple(TENORS), tenors_y, np.array(zeros))
         node_rf[cid] = ([rf_id(t, short, ccy) for t in TENORS], np.eye(len(TENORS)))
     fix_map = {INDEX_ID: {date.fromisoformat(f["fixing_date"]): f["rate"] for f in fixings}}
+    vt = np.array([tenor_label_to_years(t) for t in VOL_TENORS])
+    vol_curves = {e: VolCurve(MarketState.vol_surface_id(e), e, tuple(VOL_TENORS), vt, np.array(v))
+                  for e, v in EQ_VOLS.items()}
+    vol_node_rf = {e: (VOL_RFS[e], np.eye(len(VOL_TENORS))) for e in EQ_VOLS}
     market = MarketState(BUSINESS_DATE, curves, {CALENDAR_ID: cal}, node_rf, fix_map,
                          {p: v[0] for p, v in FX_SPOTS.items()},
                          {v[1] for v in FX_SPOTS.values()} | set(EQ_RFS.values()),
-                         {e: v[9] for e, v in EQUITIES.items()})
+                         {e: v[9] for e, v in EQUITIES.items()}, vol_curves, vol_node_rf)
     drop = ["business_date", "currency"]
     rows = pd.concat([
         pos_df[pos_df.product_type == "FIXED_RATE_BOND"].merge(terms_df.drop(columns=drop), on="instrument_id"),
@@ -503,6 +589,7 @@ def main() -> None:
         pos_df[pos_df.product_type == "INTEREST_RATE_SWAP"].merge(swap_df.drop(columns=drop), on="instrument_id"),
         pos_df[pos_df.product_type == "FX_FORWARD"].merge(fxf_df.drop(columns=drop), on="instrument_id"),
         pos_df[pos_df.product_type == "EQUITY"].merge(eq_df.drop(columns="business_date"), on="instrument_id"),
+        pos_df[pos_df.product_type == "EQUITY_OPTION"].merge(opt_df.drop(columns="business_date"), on="instrument_id"),
     ], ignore_index=True)
 
     fo_rows, frtb_rows = [], []
@@ -510,7 +597,7 @@ def main() -> None:
         inst = build_instrument(row)
         model = {"FIXED_RATE_BOND": "FO_BOND_DCF_V3", "FLOATING_RATE_BOND": "FO_FRN_DUALCURVE_V2",
                  "INTEREST_RATE_SWAP": "FO_IRS_OIS_V1", "FX_FORWARD": "FO_FXFWD_CIP_V1",
-                 "EQUITY": "FO_EQ_CASH_V1"}[row["product_type"]]
+                 "EQUITY": "FO_EQ_CASH_V1", "EQUITY_OPTION": "FO_EQOPT_BS_V1"}[row["product_type"]]
         sens = bumped_rf_sensitivities(inst, market, inst.risk_factor_ids(market))
         for s in sens.itertuples():
             fo_name = s.rf_id.split(".", 1)[1]  # IR.USD.TSY.ZERO.1Y -> USD.TSY.ZERO.1Y, FX.EURUSD.SPOT -> EURUSD.SPOT
@@ -520,6 +607,9 @@ def main() -> None:
             if s.rf_id.startswith("FX."):  # FO quotes FX delta per 1% spot move and gamma per (1%)^2
                 measures = (("FX_DELTA", round(s.delta_per_bp / 100.0, 2), "USD_PER_1PCT"),
                             ("FX_GAMMA", round(s.gamma_per_bp2 / 1e4, 6), "USD_PER_1PCT2"))
+            elif ".VOL." in s.rf_id:  # vega per vol point (+1% absolute vol), volga per (vol point)^2
+                measures = (("VEGA", round(s.delta_per_bp * 100.0, 2), "USD_PER_VOL_PT"),
+                            ("VOLGA", round(s.gamma_per_bp2 * 1e4, 4), "USD_PER_VOL_PT2"))
             elif s.rf_id.startswith("EQ."):  # equity delta per 1% price move and gamma per (1%)^2
                 measures = (("EQ_DELTA", round(s.delta_per_bp / 100.0, 2), "USD_PER_1PCT"),
                             ("EQ_GAMMA", round(s.gamma_per_bp2 / 1e4, 6), "USD_PER_1PCT2"))
@@ -560,6 +650,15 @@ def main() -> None:
                 "risk_class": "EQ", "risk_type": "DELTA", "bucket": str(row["frtb_bucket"]),
                 "risk_factor": q.rf_id.split(".")[1], "vertex": "SPOT", "sensitivity_type": "EQ_DELTA",
                 "sensitivity_value": round(q.delta_per_unit, 2), "unit": "USD_PER_UNIT_RELATIVE",
+                "reporting_currency": "USD", "source_system": "FRTB",
+            })
+        for v in frtb_eq_vegas(inst, market, EQ_VEGA_VERTEX_LABELS, EQ_VEGA_VERTEX_TENORS).itertuples():
+            # FRTB equity vega (MAR21.25): vega x implied vol, per option-maturity vertex
+            frtb_rows.append({
+                "business_date": bd, "trade_id": row["trade_id"], "position_id": row["position_id"],
+                "risk_class": "EQ", "risk_type": "VEGA", "bucket": str(row["frtb_bucket"]),
+                "risk_factor": row["equity_id"], "vertex": v.vertex, "sensitivity_type": "EQ_VEGA",
+                "sensitivity_value": round(v.frtb_value, 2), "unit": "USD_VEGA_TIMES_VOL",
                 "reporting_currency": "USD", "source_system": "FRTB",
             })
     pd.DataFrame(fo_rows).to_csv(SRC / "sensitivities_data" / "fo_sensitivities.csv", index=False)

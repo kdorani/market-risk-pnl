@@ -7,7 +7,9 @@ Three mappings are produced:
   interpolation weights, so that Taylor can apply scenario shocks to sensitivities that live on a
   different tenor grid (e.g. FRTB has a 15Y vertex, the scenario grid has 7Y but no 15Y).
   FRTB FX deltas (one per currency pair) map one-to-one to the pair's FX spot risk factor, and
-  FRTB equity deltas (one per issuer) to the issuer's equity spot risk factor.
+  FRTB equity deltas (one per issuer) to the issuer's equity spot risk factor. FRTB equity vegas
+  (one per issuer and option-maturity vertex) map to the issuer's implied-vol pillars with linear
+  weights in time, like GIRR vertices to curve pillars.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from ..curves import MarketState, linear_interp_weights
-from ..frtb import EQ_VERTEX, FX_VERTEX, GIRR_VERTICES
+from ..frtb import EQ_VEGA_VERTICES, EQ_VERTEX, FX_VERTEX, GIRR_VERTICES
 
 SENS_MAP_SCHEMA = (
     "sens_source string, sens_rf_key string, rf_id string, weight double, mapping_rule string"
@@ -48,6 +50,18 @@ def map_sensitivity_risk_factors(
                 rows.append(("FRTB", key, fx_rf, 1.0, "FX_SPOT_PAIR"))
             else:
                 exceptions.append({"sens_source": "FRTB", "sens_rf_key": key, "reason": "no FX spot risk factor for this pair"})
+            continue
+        if k.risk_class == "EQ" and k.vertex in EQ_VEGA_VERTICES:  # vega vertex -> implied-vol pillars
+            vrf = rf[(rf["curve_id"] == MarketState.vol_surface_id(k.risk_factor))
+                     & (rf["rf_type"] == "EQ_VOL")].sort_values("tenor_years")
+            if vrf.empty:
+                exceptions.append({"sens_source": "FRTB", "sens_rf_key": key, "reason": "no implied-vol risk factors for this issuer"})
+                continue
+            w = linear_interp_weights(vrf["tenor_years"].to_numpy(float), [EQ_VEGA_VERTICES[k.vertex]])[:, 0]
+            for rf_id, weight in zip(vrf["rf_id"], w, strict=True):
+                if weight > 0:
+                    rule = "EQ_VOL_EXACT_TENOR" if weight == 1.0 else "EQ_VOL_TENOR_INTERPOLATION"
+                    rows.append(("FRTB", key, rf_id, float(weight), rule))
             continue
         if k.risk_class == "EQ":  # equity delta on an issuer -> that issuer's equity spot risk factor
             eq_rf = MarketState.equity_spot_rf(k.risk_factor)

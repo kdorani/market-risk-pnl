@@ -5,15 +5,21 @@ from __future__ import annotations
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from ..frtb import SENSITIVITY_CONVENTIONS
+from ..frtb import SENSITIVITY_CONVENTIONS, VOL_SCALED_SENSITIVITIES
 from .mapping_rf_sens import frtb_sens_key
 
 
-def canonical_sensitivities(spark: SparkSession, staged: dict[str, DataFrame]) -> DataFrame:
+def canonical_sensitivities(spark: SparkSession, staged: dict[str, DataFrame],
+                            scaling_vols: DataFrame | None = None) -> DataFrame:
     """Union the FRTB and FO feeds into one table with canonical units and sign.
 
-    canonical DELTA = dPV per +1bp (negative for a long bond)
-    canonical GAMMA = d2PV per bp^2
+    canonical DELTA = dPV per +1bp (negative for a long bond); per unit relative move for FX and
+    equity spots; per +1bp of vol for implied vols (vega)
+    canonical GAMMA = d2PV per bp^2 (or per unit relative move^2, or per (bp of vol)^2)
+
+    FRTB vega is vega x implied vol (MAR21.25), so its conversion also divides by the option's
+    implied vol: ``scaling_vols`` (position_id, implied_vol) comes from the engine's market data.
+    Without it, vega rows get a null canonical value (and show as MISSING in the reconciliation).
     """
     conv = spark.createDataFrame(
         [(s, t, u, m, float(f)) for (s, t, u), (m, f) in SENSITIVITY_CONVENTIONS.items()],
@@ -27,10 +33,18 @@ def canonical_sensitivities(spark: SparkSession, staged: dict[str, DataFrame]) -
         "business_date", "position_id", "trade_id", "source_system",
         F.col("risk_factor_name").alias("sens_rf_key"), "sensitivity_type", "sensitivity_value", "unit",
     )
+    if scaling_vols is None:
+        scaling_vols = spark.createDataFrame([], "position_id string, implied_vol double")
+    vol_scaled = F.lit(False)
+    for src, stype in VOL_SCALED_SENSITIVITIES:
+        vol_scaled = vol_scaled | ((F.col("source_system") == src) & (F.col("sensitivity_type") == stype))
     return (
         frtb_df.unionByName(fo)
         .join(F.broadcast(conv), ["source_system", "sensitivity_type", "unit"])
-        .withColumn("value_canonical", F.col("sensitivity_value") * F.col("factor"))
+        .join(F.broadcast(scaling_vols), "position_id", "left")
+        .withColumn("value_canonical",
+                    F.when(vol_scaled, F.col("sensitivity_value") * F.col("factor") / F.col("implied_vol"))
+                    .otherwise(F.col("sensitivity_value") * F.col("factor")))
         .withColumnRenamed("source_system", "sens_source")
         .select("business_date", "position_id", "trade_id", "sens_source", "sens_rf_key", "measure",
                 "value_canonical", "sensitivity_type", "sensitivity_value", "unit")
@@ -43,8 +57,8 @@ def reconcile_sensitivities(
 ) -> DataFrame:
     """Compare each feed with the engine's own bump-and-revalue numbers.
 
-    FRTB deltas are compared on FRTB vertices (same basis, same forward-bump definition);
-    FO deltas/gammas on curve buckets (central differences).
+    FRTB deltas (and FRTB vegas, canonical per bp of vol) are compared on FRTB vertices (same basis,
+    same forward-bump definition); FO deltas/gammas on the scenario risk factors (central differences).
     """
     frtb_df = (
         canon.filter((F.col("sens_source") == "FRTB") & (F.col("measure") == "DELTA"))

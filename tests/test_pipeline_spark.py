@@ -158,6 +158,32 @@ def test_equities_priced_reconciled_and_cad_stock_has_cross_gamma(run):
     assert abs(joint.LADDER - joint.FULL_REVALUATION) > 10_000
 
 
+def test_equity_options_priced_reconciled_and_grid_sees_vanna(run):
+    val = run[0]["position_valuation"].set_index("position_id")
+    opt = val.loc[["POS-0015", "POS-0016", "POS-0017", "POS-0018"]]
+    assert (opt.status == "OK").all() and (opt.product_type == "EQUITY_OPTION").all()
+    assert opt.loc["POS-0015", "base_pv"] > 0 > opt.loc["POS-0016", "base_pv"]  # long call, short put
+    assert (opt.fixed_rate > 0).all() and (opt.par_rate > opt.fixed_rate * 0.8).all()  # strike vs forward
+    recon = run[0]["sensitivity_reconciliation"]
+    r = recon[recon.position_id.isin(opt.index)]
+    assert (r.status == "PASS").all()
+    assert "EQ|8|DEMO_TECH_US|0.5Y" in set(r.risk_factor)  # FRTB vega, converted with the implied vol
+    assert "EQ.DEMO_TECH_US.VOL.1M" in set(r.risk_factor)  # FO vega of the 1-month call
+    stress = run[0]["stress_results"]
+    pos = stress[stress.level == "POSITION"].set_index(["node", "scenario_id"])
+    crash = pos.loc[("POS-0015", "HYP_020")]  # stock -20%, vol +15 points: a corner of the 3-D grid
+    assert crash.GRID == pytest.approx(crash.FULL_REVALUATION, abs=1e-6)
+    # ladders and a diagonal Taylor add the two moves and miss the stock x vol cross term (vanna)
+    assert abs(crash.LADDER - crash.FULL_REVALUATION) > 50_000
+    assert abs(crash.TAYLOR - crash.FULL_REVALUATION) > 50_000
+    vol_only = pos.loc[("POS-0015", "HYP_021")]  # vol +10 points: one risk dimension, ladder ~exact
+    assert vol_only.LADDER == pytest.approx(vol_only.FULL_REVALUATION, rel=0.01)
+    risk = run[0]["risk_measures"]
+    v = risk[(risk.scenario_set == "VAR_1D") & (risk.node == "POS-0018")].set_index("method").var_1d
+    assert v["TAYLOR"] > 1.05 * v["FULL_REVALUATION"]  # short gamma: Taylor overstates the loss
+    assert abs(v["GRID"] / v["FULL_REVALUATION"] - 1) < 0.03
+
+
 def test_portfolio_var_is_diversified(run):
     risk = run[0]["risk_measures"]
     fr = risk[(risk.method == "FULL_REVALUATION") & (risk.scenario_set == "VAR_1D")]

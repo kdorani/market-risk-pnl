@@ -8,7 +8,7 @@ All files are **synthetic**, generated deterministically by `data/generate_sampl
 
 | File | Rows | Key | Content |
 |---|---|---|---|
-| `positions.csv` | 14 | business_date, position_id | One row per trade: book, desk, product type, instrument, currency, **signed notional** (bonds: + long / − short; swaps: + receive fixed / − pay fixed; FX forwards: base-currency amount, + buy / − sell; equities: number of shares, + long / − short) |
+| `positions.csv` | 18 | business_date, position_id | One row per trade: book, desk, product type, instrument, currency, **signed notional** (bonds: + long / − short; swaps: + receive fixed / − pay fixed; FX forwards: base-currency amount, + buy / − sell; equities: number of shares, + long / − short; equity options: number of contracts, + long / − short) |
 | `bond_terms.csv` | 3 | business_date, instrument_id | Static fixed-rate bond terms: issue and maturity dates, coupon, frequency, day count, business-day convention, calendar, discount curve |
 | `frn_terms.csv` | 2 | business_date, instrument_id | Static FRN terms: issue and maturity dates, index, spread (bp), reset frequency, fixing lag (business days), day count, business-day convention, calendar, **projection curve** and **discount curve** |
 | `swap_terms.csv` | 3 | business_date, instrument_id | Swap terms (one row per swap trade): effective and maturity dates, fixed rate, fixed frequency and day count, floating index, spread, reset frequency, fixing lag, floating day count, business-day convention, calendar, projection and discount curve |
@@ -69,20 +69,34 @@ Equities (desk EQUITY_CASH, book EQUITY_BOOK_G; the notional is a signed **numbe
 | POS-0013 | DEMO-EQ-BANK-US | −60,000 | short | 74.15 | USD | 8 (financials) | – | −4,449,000 |
 | POS-0014 | DEMO-EQ-ENERGY-CA | +120,000 | long | 48.60 | CAD | 7 (energy) | USDCAD | +4,180,645 |
 
+Equity options (`equity_option_terms.csv`, 4 rows, key business_date + instrument_id: equity_id, option_type
+CALL/PUT, exercise_style EUROPEAN, strike, expiry_date, contract_multiplier, price_currency, discount_curve_id,
+settlement_type, exchange, frtb_bucket of the underlying, fx_pair). Desk EQUITY_DERIVATIVES, book
+EQUITY_OPTIONS_BOOK_H; the notional is a signed **number of contracts** of 100 shares:
+
+| position | instrument | contracts | option | strike | expiry | discount curve | implied vol | USD value |
+|---|---|---|---|---|---|---|---|---|
+| POS-0015 | DEMO-EQO-TECH-C190-20270618 | +400 | long call, tech | 190 USD | 2027-06-18 | USD_SOFR | 30.87% | +611,309 |
+| POS-0016 | DEMO-EQO-BANK-P70-20270319 | −500 | short put, bank | 70 USD | 2027-03-19 | USD_SOFR | 25.87% | −105,797 |
+| POS-0017 | DEMO-EQO-ENERGY-P46-20271217 | +600 | long put, CAD stock (USDCAD) | 46 CAD | 2027-12-17 | CAD_CORRA | 27.97% | +159,457 |
+| POS-0018 | DEMO-EQO-TECH-C190-20261218 | −300 | short call, tech | 190 USD | 2026-12-18 | USD_SOFR | 34.00% | −105,676 |
+
+POS-0017 hedges the cash holding POS-0014; POS-0018 expires in 24 days, so it has the largest gamma in the book.
+
 ## Sensitivities data (`data/source/sensitivities_data/`)
 
 | File | Rows | Key | Content |
 |---|---|---|---|
-| `frtb_sensitivities.csv` | 64 | business_date, position_id, risk_class, risk_type, bucket, risk_factor, vertex | FRTB SA **GIRR delta** per curve (`risk_factor` = `USD_TSY`, `USD_SOFR`, `EUR_ESTR` or `CAD_CORRA`, `bucket` = the curve's currency) and FRTB vertex (MAR21.8 vertices; MAR21.19 definition: forward 1bp bump of that curve only ÷ 0.0001, so **USD per unit of rate**). Only non-zero vertices are sent. POS-0005 and the FX forwards have one set per curve; the swaps only have SOFR rows. **FX delta** for the FX forwards: `risk_class` FX, `bucket` EUR or CAD (the non-USD currency), `risk_factor` EURUSD or USDCAD, `vertex` SPOT, MAR21.24 definition (forward 1% bump ÷ 0.01, so **USD per unit relative move**). **Equity delta** for the equities: `risk_class` EQ, `bucket` 7 or 8, `risk_factor` = equity_id, `vertex` SPOT, MAR21.25 definition (same 1% forward bump). POS-0014 also has an FX row (USDCAD) |
-| `fo_sensitivities.csv` | 144 | business_date, position_id, risk_factor_name, sensitivity_type | Front-office **DV01** (USD/bp, positive = loss) and **GAMMA** (USD/bp²) per curve bucket, under FO risk-factor names such as `USD.TSY.ZERO.5Y`, `USD.SOFR.ZERO.2Y`, `EUR.ESTR.ZERO.6M` and `CAD.CORRA.ZERO.1Y`; for the FX forwards also **FX_DELTA** (USD per 1% spot move) and **FX_GAMMA** (USD per (1%)²) on `EURUSD.SPOT` / `USDCAD.SPOT` (FX gamma is zero for EURUSD, +1,564 for POS-0011); for the equities **EQ_DELTA** and **EQ_GAMMA** on `<equity_id>.SPOT` (gamma zero), plus FX_DELTA / FX_GAMMA on `USDCAD.SPOT` for POS-0014. **POS-0002 / 1Y DV01 is deliberately 3% stale** so the reconciliation has a break to find |
+| `frtb_sensitivities.csv` | 82 | business_date, position_id, risk_class, risk_type, bucket, risk_factor, vertex | FRTB SA **GIRR delta** per curve (`risk_factor` = `USD_TSY`, `USD_SOFR`, `EUR_ESTR` or `CAD_CORRA`, `bucket` = the curve's currency) and FRTB vertex (MAR21.8 vertices; MAR21.19 definition: forward 1bp bump of that curve only ÷ 0.0001, so **USD per unit of rate**). Only non-zero vertices are sent. POS-0005 and the FX forwards have one set per curve; the swaps only have SOFR rows. **FX delta** for the FX forwards: `risk_class` FX, `bucket` EUR or CAD (the non-USD currency), `risk_factor` EURUSD or USDCAD, `vertex` SPOT, MAR21.24 definition (forward 1% bump ÷ 0.01, so **USD per unit relative move**). **Equity delta** for the equities: `risk_class` EQ, `bucket` 7 or 8, `risk_factor` = equity_id, `vertex` SPOT, MAR21.21 definition (same 1% forward bump). POS-0014 also has an FX row (USDCAD). The options have GIRR rows on their discount curve, an EQ delta row and **equity vega** rows: `risk_class` EQ, `risk_type` VEGA, `vertex` 0.5Y / 1Y / 3Y / 5Y / 10Y (MAR21.12), `sensitivity_type` EQ_VEGA, unit `USD_VEGA_TIMES_VOL` (MAR21.25: vega per 1.00 of vol × the option's implied vol) |
+| `fo_sensitivities.csv` | 182 | business_date, position_id, risk_factor_name, sensitivity_type | Front-office **DV01** (USD/bp, positive = loss) and **GAMMA** (USD/bp²) per curve bucket, under FO risk-factor names such as `USD.TSY.ZERO.5Y`, `USD.SOFR.ZERO.2Y`, `EUR.ESTR.ZERO.6M` and `CAD.CORRA.ZERO.1Y`; for the FX forwards also **FX_DELTA** (USD per 1% spot move) and **FX_GAMMA** (USD per (1%)²) on `EURUSD.SPOT` / `USDCAD.SPOT` (FX gamma is zero for EURUSD, +1,564 for POS-0011); for the equities **EQ_DELTA** and **EQ_GAMMA** on `<equity_id>.SPOT` (gamma zero), plus FX_DELTA / FX_GAMMA on `USDCAD.SPOT` for POS-0014; for the options also **VEGA** (USD per vol point) and **VOLGA** (USD per (vol point)²) on `<equity_id>.VOL.<tenor>`. **POS-0002 / 1Y DV01 is deliberately 3% stale** so the reconciliation has a break to find |
 
 ## Shocks data (`data/source/shocks_data/`)
 
 | File | Rows | Key | Content |
 |---|---|---|---|
-| `risk_factors.csv` | 49 | rf_id | Scenario risk factors `IR.USD.TSY.ZERO.{1M…30Y}`, `IR.USD.SOFR.ZERO.{1M…30Y}`, `IR.EUR.ESTR.ZERO.{1M…30Y}` and `IR.CAD.CORRA.ZERO.{1M…30Y}` (shock type ABSOLUTE, unit BP), and `FX.EURUSD.SPOT`, `FX.USDCAD.SPOT` (risk class FX, type FX_SPOT) and `EQ.DEMO_TECH_US.SPOT`, `EQ.DEMO_BANK_US.SPOT`, `EQ.DEMO_ENERGY_CA.SPOT` (risk class EQ, type EQ_SPOT), all with shock type **RELATIVE**, unit **PCT** and no curve or tenor |
+| `risk_factors.csv` | 64 | rf_id | Scenario risk factors `IR.USD.TSY.ZERO.{1M…30Y}`, `IR.USD.SOFR.ZERO.{1M…30Y}`, `IR.EUR.ESTR.ZERO.{1M…30Y}` and `IR.CAD.CORRA.ZERO.{1M…30Y}` (shock type ABSOLUTE, unit BP), and `FX.EURUSD.SPOT`, `FX.USDCAD.SPOT` (risk class FX, type FX_SPOT) and `EQ.DEMO_TECH_US.SPOT`, `EQ.DEMO_BANK_US.SPOT`, `EQ.DEMO_ENERGY_CA.SPOT` (risk class EQ, type EQ_SPOT), all with shock type **RELATIVE**, unit **PCT** and no curve or tenor; and the implied vols `EQ.<equity_id>.VOL.{1M,3M,6M,1Y,2Y}` (risk class EQ, type EQ_VOL, `curve_id` = `<equity_id>_VOL`, shock type **ABSOLUTE**, unit **PCT** = vol points) |
 | `scenario_sets.csv` | 3 | business_date, scenario_set | Set metadata: window, horizon, number of scenarios, data origin |
-| `scenario_shocks.csv` | 25,921 | business_date, scenario_set, scenario_id, rf_id | Long format, one row per scenario × risk factor (529 × 49). FX and equity rows are % moves (−1.5 = −1.5%) |
+| `scenario_shocks.csv` | 34,048 | business_date, scenario_set, scenario_id, rf_id | Long format, one row per scenario × risk factor (532 × 64). FX and equity rows are % moves (−1.5 = −1.5%); vol rows are vol-point moves (+2.5 = +2.5 points) |
 
 The scenario sets:
 
@@ -107,8 +121,12 @@ The scenario sets:
   market factor falls when US 10Y yields rise and has two jumps in the stressed window (−4.0% and +5.5%).
   Daily moves are about 1.4–1.7% (2.4–2.8% stressed); the stocks are 0.37–0.51 correlated, and the CAD
   energy stock also loads −0.6 on USDCAD (oil up: stock up and CAD up).
-* **STRESS_HYPO:** 19 hypothetical shocks:
-  * parallel ±10/25/15/30, ±100 and +200bp (all four curves, FX and equities unchanged)
+* **Implied-vol shocks** come from a sixth stream (SEED+6): vol move = loading × (−leverage × the stock's % return
+  + a common vol factor) + a small own move. Leverage 0.35 vol points per 1% (0.50 stressed), loadings 1.5 / 1.25 /
+  1.0 / 0.8 / 0.6 from 1M to 2Y, so short-dated vols move most. The 6M vol moves about 0.8 points a day (1.8
+  stressed) and is −0.72 correlated with its stock (−0.82 stressed); two vol jumps sit on the equity jump days.
+* **STRESS_HYPO:** 22 hypothetical shocks:
+  * parallel ±10/25/15/30, ±100 and +200bp (all four curves, FX, equities and vols unchanged)
   * a +300bp shock beyond the grid on purpose
   * bear steepener, bull flattener, a 2s10s twist and a belly hump
   * HYP_013: SOFR +25bp with Treasury unchanged (pure basis stress)
@@ -117,6 +135,9 @@ The scenario sets:
   * HYP_017: USDCAD +10% (CAD weaker)
   * HYP_018: all stocks −30% (beyond the ±20% grid on purpose)
   * HYP_019: all stocks −10% with USDCAD +5% (shows the equity × FX cross term)
+  * HYP_020: all stocks −20% with every vol +15 points (a crash with a vol spike: the stock × vol cross term)
+  * HYP_021: every vol +10 points, stocks unchanged
+  * HYP_022: all stocks +5% with every vol −5 points (a calm rally)
 
 ## Reference data (`data/source/reference/`)
 
@@ -124,10 +145,11 @@ The scenario sets:
 |---|---|---|---|
 | `yield_curves.csv` | 44 | business_date, curve_id, tenor_label | `USD_TSY`, `USD_SOFR`, `EUR_ESTR` and `CAD_CORRA` continuously compounded zero curves, linear on zero rates |
 | `fx_spot_rates.csv` | 2 | business_date, currency_pair | FX spot per pair: EURUSD = 1.1580 USD per EUR, USDCAD = 1.3950 CAD per USD |
+| `equity_vol_surfaces.csv` | 15 | business_date, equity_id, tenor_label | ATM implied vol term structure per stock (`vol_surface_id` = `<equity_id>_VOL`, tenors 1M/3M/6M/1Y/2Y, decimal vols, `vol_type` ATM): DEMO_TECH_US 34.0 → 29.5%, DEMO_BANK_US 27.0 → 24.5%, DEMO_ENERGY_CA 31.0 → 27.5% |
 | `equity_prices.csv` | 3 | business_date, equity_id | Share price and its currency: DEMO_TECH_US 182.40 USD, DEMO_BANK_US 74.15 USD, DEMO_ENERGY_CA 48.60 CAD |
 | `holiday_calendars.csv` | 198 | calendar_id, holiday_date | `USNY`: US federal holidays 2020–2037, weekend-observed |
 | `rate_fixings.csv` | 122 | index_id, fixing_date | Published `USD_SOFR_3M` fixings, every USNY business day from 2026-06-01 to 2026-11-24. The FRNs' current coupons use the 2026-09-11 (POS-0004) and 2026-10-16 (POS-0005) fixings; the swaps use 2026-09-11 (POS-0006) and 2026-11-18 (POS-0007) |
-| `rf_name_mapping.csv` | 49 | source_system, source_risk_factor | Governed mapping from FO risk-factor names to engine `rf_id` (`EURUSD.SPOT` → `FX.EURUSD.SPOT`, `DEMO_TECH_US.SPOT` → `EQ.DEMO_TECH_US.SPOT`, ...) |
+| `rf_name_mapping.csv` | 64 | source_system, source_risk_factor | Governed mapping from FO risk-factor names to engine `rf_id` (`EURUSD.SPOT` → `FX.EURUSD.SPOT`, `DEMO_TECH_US.SPOT` → `EQ.DEMO_TECH_US.SPOT`, `DEMO_TECH_US.VOL.6M` → `EQ.DEMO_TECH_US.VOL.6M`, ...) |
 
 ## Lineage columns added at ingestion
 
