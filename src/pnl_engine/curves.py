@@ -3,6 +3,8 @@
 Key idea: every rate shift (scenario shock, bump, grid node, ladder step) is expressed as
 shocks on a tenor basis and turned into shifts at cash-flow times with one linear
 interpolation-weight matrix. Full revaluation of many scenarios is then a matrix product.
+Implied-volatility term structures (equity options) follow the same pattern: vol shocks on a
+tenor basis, interpolated to the option's expiry.
 """
 
 from __future__ import annotations
@@ -73,9 +75,36 @@ class ZeroCurve:
         return np.exp(-self.zero_rate(t) * t) # continuous compounding
 
 
+@dataclass(frozen=True)
+class VolCurve:
+    """At-the-money implied volatility term structure of one underlying (no smile).
+
+    Linear interpolation on implied vol in time to expiry, flat extrapolation outside the
+    pillars (same rule as the zero curves). Vols are decimals: 0.30 = 30%.
+    """
+
+    surface_id: str  # e.g. DEMO_TECH_US_VOL; also the curve_id of its scenario risk factors
+    equity_id: str
+    tenor_labels: tuple[str, ...]
+    tenors: np.ndarray  # years, ACT/365F
+    vols: np.ndarray  # decimal implied vols
+
+    def __post_init__(self) -> None:
+        if len(self.tenors) != len(self.vols) or len(self.tenors) != len(self.tenor_labels):
+            raise ValueError(f"{self.surface_id}: tenor/vol/label lengths differ")
+        if np.any(np.diff(self.tenors) <= 0):
+            raise ValueError(f"{self.surface_id}: tenors must be strictly increasing")
+        if np.any(np.asarray(self.vols) <= 0):
+            raise ValueError(f"{self.surface_id}: implied vols must be positive")
+
+    def vol(self, t: np.ndarray) -> np.ndarray:
+        return linear_interp_weights(self.tenors, t).T @ self.vols
+
+
 @dataclass
 class ScenarioShocks:
-    """Scenario x risk-factor shock matrix in canonical units (bp for absolute rate shocks)."""
+    """Scenario x risk-factor shock matrix in canonical units (bp for absolute shocks on rates and
+    implied vols, decimal return for relative shocks on FX and equity spots)."""
 
     rf_ids: list[str]
     values: np.ndarray  # shape (n_scenarios, n_rf)
@@ -134,6 +163,41 @@ class MarketState:
     relative_rfs: set[str] = field(default_factory=set)
     # Equity spot prices (reference data): equity_id -> price in the equity's trading currency
     equity_spots: dict[str, float] = field(default_factory=dict)
+    # ATM implied vol term structures (reference data): equity_id -> VolCurve
+    vol_curves: dict[str, VolCurve] = field(default_factory=dict)
+    # For each vol curve: (scenario rf_ids, weight matrix n_nodes x n_rf), like curve_node_rf
+    vol_node_rf: dict[str, tuple[list[str], np.ndarray]] = field(default_factory=dict)
+
+    def equity_vol(self, equity_id: str) -> VolCurve:
+        try:
+            return self.vol_curves[equity_id]
+        except KeyError as exc:
+            raise KeyError(f"implied vol curve for {equity_id!r} not available in market state") from exc
+
+    @staticmethod
+    def vol_surface_id(equity_id: str) -> str:
+        """Id of an underlying's vol term structure (= curve_id of its vol risk factors)."""
+        return f"{equity_id}_VOL"
+
+    @staticmethod
+    def equity_vol_rf(equity_id: str, tenor_label: str) -> str:
+        """Scenario risk factor of an ATM implied vol pillar: 'EQ.DEMO_TECH_US.VOL.6M'."""
+        return f"EQ.{equity_id}.VOL.{tenor_label}"
+
+    def vol_curve_of_rf(self, rf_id: str) -> str | None:
+        """equity_id whose vol term structure uses ``rf_id`` (None for other risk factors)."""
+        for equity_id, (rf_ids, _) in self.vol_node_rf.items():
+            if rf_id in rf_ids:
+                return equity_id
+        return None
+
+    def is_vol_rf(self, rf_id: str) -> bool:
+        return self.vol_curve_of_rf(rf_id) is not None
+
+    def vol_node_shock_matrix(self, equity_id: str, shocks: ScenarioShocks) -> np.ndarray:
+        """Scenario vol shocks (bp of vol) at the vol curve's nodes, shape (n_scenarios, n_nodes)."""
+        rf_ids, weights = self.vol_node_rf[equity_id]
+        return shocks.matrix(rf_ids) @ weights.T
 
     def equity_spot(self, equity_id: str) -> float:
         try:
@@ -161,13 +225,15 @@ class MarketState:
         return rf_id in self.relative_rfs
 
     def rf_bump_size(self, rf_id: str, bump_bp: float = 1.0) -> float:
-        """Bump used for engine sensitivities, in canonical units: 1bp for rates,
-        a 1% relative move (0.01) for FX and equity spots."""
+        """Bump used for engine sensitivities, in canonical units: 1bp for rates and implied vols
+        (1bp of vol = 0.01 vol point), a 1% relative move (0.01) for FX and equity spots."""
         return 0.01 if self.is_relative_rf(rf_id) else bump_bp
 
     def axis_of_rf(self, rf_id: str) -> str:
-        """Grid axis a risk factor belongs to: its curve for rates, itself for FX / equity spots."""
-        return self.curve_of_rf(rf_id) or rf_id
+        """Grid axis a risk factor belongs to: its curve for rates, its vol surface for implied
+        vols (e.g. DEMO_TECH_US_VOL), itself for FX / equity spots."""
+        vol = self.vol_curve_of_rf(rf_id)
+        return self.curve_of_rf(rf_id) or (self.vol_surface_id(vol) if vol else rf_id)
 
     def curve(self, curve_id: str) -> ZeroCurve:
         try:

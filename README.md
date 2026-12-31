@@ -5,9 +5,10 @@ data, maps them onto one set of risk factors, and produces a **PnL vector** (one
 scenario) with four methods. The vectors are added up position → book → desk → portfolio and turned
 into **VaR, SVaR, ES and stress results**, and each approximation is measured against full revaluation.
 
-Release 0.6 prices **fixed-rate bonds, floating-rate notes, interest rate swaps, FX forwards and
-equities** on four curves (USD Treasury, USD SOFR, EUR ESTR, CAD CORRA), two FX spots and three share
-prices. All data is synthetic (`data/generate_sample_data.py`).
+Release 0.7 prices **fixed-rate bonds, floating-rate notes, interest rate swaps, FX forwards, equities
+and European equity options** on four curves (USD Treasury, USD SOFR, EUR ESTR, CAD CORRA), two FX
+spots, three share prices and their implied-vol term structures. All data is synthetic
+(`data/generate_sample_data.py`).
 
 | Document | What it covers |
 |---|---|
@@ -23,17 +24,19 @@ prices. All data is synthetic (`data/generate_sample_data.py`).
 |---|---|---|
 | **Full revaluation** | Reprice the position on the shocked market; PnL = shocked PV − base PV | Nothing (the benchmark) |
 | **Taylor** | Σ delta × shock + ½ Σ gamma × shock², with FRTB deltas and front-office gammas | Cross-gammas, higher orders, vertex-mapping errors |
-| **Grid** | Interpolate in a pre-computed table of full revaluations: one axis per curve (parallel shift) and per spot (relative move), up to 3 axes | Curve-shape moves within a curve, chord error between nodes |
+| **Grid** | Interpolate in a pre-computed table of full revaluations: one axis per curve or vol curve (parallel shift) and per spot (relative move), up to 3 axes | Curve-shape moves within a curve, chord error between nodes, dimensions beyond 3 |
 | **Ladder** | Add up one pre-computed revaluation ladder per risk factor | Cross-gammas between risk factors |
 
 ## Core definitions
 
 * **Risk factor:** a market quantity that is shocked: a curve's zero rate at a pillar
-  (`IR.USD.SOFR.ZERO.5Y`), an FX spot (`FX.EURUSD.SPOT`) or a share price (`EQ.DEMO_TECH_US.SPOT`).
-* **Shock:** a risk factor's 1-day move in a scenario. Rates move **absolutely**, in bp; spots move
-  **relatively**, as a decimal return (−0.01 = −1%).
-* **Canonical delta / gamma:** dPV per +1bp (rates) or per 1.00 relative move (spots), and its second
-  derivative, so that PnL ≈ delta × shock for every risk factor. Every feed is converted to this unit.
+  (`IR.USD.SOFR.ZERO.5Y`), an FX spot (`FX.EURUSD.SPOT`), a share price (`EQ.DEMO_TECH_US.SPOT`) or an
+  ATM implied vol at a tenor (`EQ.DEMO_TECH_US.VOL.6M`).
+* **Shock:** a risk factor's 1-day move in a scenario. Rates move **absolutely**, in bp; implied vols
+  absolutely, in bp of vol (+100 = +1 vol point); spots **relatively**, as a decimal return (−0.01 = −1%).
+* **Canonical delta / gamma:** dPV per +1bp (rates), per +1bp of vol (vega, vols) or per 1.00 relative
+  move (spots), and its second derivative, so that PnL ≈ delta × shock for every risk factor. Every feed
+  is converted to this unit.
 * **PnL vector:** PnL = scenario PV − base PV, one value per scenario, in USD.
 * **VaR:** historical simulation, 99%, the ⌈N × 1%⌉-th worst loss (the 3rd of 260 days). **SVaR** is the
   same on a fixed stressed window (2022-style). **ES** is the mean of the ⌈N × 2.5%⌉ worst losses.
@@ -41,7 +44,8 @@ prices. All data is synthetic (`data/generate_sample_data.py`).
 * **Aggregation:** vectors are summed scenario by scenario before VaR is taken. VaRs themselves are never
   added, which is where diversification comes from.
 * **Signed notional:** bonds and FRNs + long / − short; swaps + receive fixed / − pay fixed; FX forwards
-  the base-currency amount, + buy / − sell; equities the number of shares, + long / − short.
+  the base-currency amount, + buy / − sell; equities the number of shares, + long / − short; equity
+  options the number of contracts (100 shares each), + long / − short.
 
 ## Core assumptions
 
@@ -50,14 +54,17 @@ prices. All data is synthetic (`data/generate_sample_data.py`).
 2. **Curves** are continuously compounded zero curves, linearly interpolated on zero rates and flat
    beyond the last pillar. Scenario pillars coincide with curve pillars.
 3. **Sensitivities:** FRTB SA deltas (MAR21: forward bumps, 1bp for rates, 1% for FX and equity) and
-   front-office DV01 / delta and diagonal gamma, each converted to canonical units and reconciled against
-   the engine's own bump-and-revalue numbers.
-4. **Taylor** uses the FRTB delta and the FO gamma (configurable); neither feed has cross-gammas.
+   vegas (vega × implied vol, MAR21.25), and front-office DV01 / delta / vega and diagonal gamma / volga,
+   each converted to canonical units and reconciled against the engine's own bump-and-revalue numbers.
+4. **Taylor** uses the FRTB delta and vega and the FO gamma and volga (configurable); neither feed has
+   cross-gammas (such as an option's vanna).
 5. **Grids and ladders** are generated by the engine by full revaluation once per day and reused for every
    scenario set. Extrapolation beyond the outer node is linear and always flagged.
 6. **Everything is reported in USD.** Instruments priced in another currency are converted inside the
    pricer at the shocked FX spot, scenario by scenario.
-7. **Product simplifications:** no credit spread risk, no dividends or repo, term SOFR fixed in advance,
+7. **Options** are European, priced with Black-Scholes on the ATM implied vol at expiry (no smile), with
+   instantaneous shocks (no time decay over the 1-day horizon).
+8. **Product simplifications:** no credit spread risk, no dividends or repo, term SOFR fixed in advance,
    no FX spot lag or cross-currency basis (details in the user guide).
 
 ## Quick start

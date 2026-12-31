@@ -18,7 +18,15 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from ..curves import MarketState, ScenarioShocks
-from ..frtb import EQ_VERTEX, FX_VERTEX, GIRR_VERTEX_LABELS, GIRR_VERTEX_TENORS, fx_bucket
+from ..frtb import (
+    EQ_VEGA_VERTEX_LABELS,
+    EQ_VEGA_VERTEX_TENORS,
+    EQ_VERTEX,
+    FX_VERTEX,
+    GIRR_VERTEX_LABELS,
+    GIRR_VERTEX_TENORS,
+    fx_bucket,
+)
 from ..methods import (
     RevaluationGrid,
     RevaluationLadder,
@@ -27,9 +35,11 @@ from ..methods import (
     build_parallel_grid,
     bumped_rf_sensitivities,
     frtb_eq_deltas,
+    frtb_eq_vegas,
     frtb_fx_deltas,
     frtb_vertex_deltas,
     full_revaluation_pnl,
+    limit_grid_axes,
 )
 from ..products import PricerNotImplemented, build_instrument
 
@@ -49,12 +59,17 @@ CASHFLOW_SCHEMA = (
 EXPOSURE_SCHEMA = "position_id string, rf_id string, delta_per_bp double, gamma_per_bp2 double"
 VERTEX_SCHEMA = "position_id string, sens_rf_key string, engine_delta_per_bp double"
 # node_bp / node2_bp / node3_bp: node of grid axis 1 / 2 / 3 (or the ladder shift), in the
-# axis' canonical unit: bp for PARALLEL_SHIFT_BP axes, decimal for RELATIVE_SHIFT (FX spot) axes
+# axis' canonical unit: bp for PARALLEL_SHIFT_BP axes (rates, and bp of vol for implied-vol axes),
+# decimal for RELATIVE_SHIFT (FX and equity spot) axes
 REVAL_SCHEMA = (
     "position_id string, table_type string, axis string, rf_id string, node_bp double, "
     "node2_bp double, node3_bp double, value double"
 )
 NODE_COLS = ["node_bp", "node2_bp", "node3_bp"]
+SCALING_VOL_SCHEMA = "position_id string, implied_vol double"
+# Default implied-vol grid nodes / ladder shifts in bp of vol (+500 = +5 vol points), used when the
+# configuration does not give grid.vol_nodes_bp / ladder.vol_shifts_bp
+DEFAULT_VOL_NODES_BP = [-1500, -1000, -700, -500, -300, -200, -100, -50, 0, 50, 100, 200, 300, 500, 700, 1000, 1500]
 VECTOR_SCHEMA = (
     "position_id string, scenario_set string, scenario_id string, scenario_date string, "
     "method string, item string, value double"
@@ -63,7 +78,8 @@ VECTOR_SCHEMA = (
 
 # product type -> staged terms table holding its static data
 TERMS_TABLES = {"FIXED_RATE_BOND": "bond_terms", "FLOATING_RATE_BOND": "frn_terms",
-                "INTEREST_RATE_SWAP": "swap_terms", "FX_FORWARD": "fx_forward_terms", "EQUITY": "equity_terms"}
+                "INTEREST_RATE_SWAP": "swap_terms", "FX_FORWARD": "fx_forward_terms", "EQUITY": "equity_terms",
+                "EQUITY_OPTION": "equity_option_terms"}
 
 
 def instrument_frame(staged: dict[str, DataFrame]) -> DataFrame:
@@ -178,13 +194,20 @@ def vertex_fn(market: MarketState):
                             "engine_delta_per_bp": fx["delta_per_unit"].to_numpy(),
                         }))
                     eq = frtb_eq_deltas(inst, market)  # equity delta per unit relative move
+                    bucket = getattr(inst, "frtb_bucket", None) or "NA"
                     if len(eq):
-                        bucket = getattr(inst, "frtb_bucket", None) or "NA"
                         names = [rf.split(".")[1] for rf in eq["rf_id"]]  # EQ.DEMO_TECH_US.SPOT -> DEMO_TECH_US
                         frames.append(pd.DataFrame({
                             "position_id": row["position_id"],
                             "sens_rf_key": [f"EQ|{bucket}|{n}|{EQ_VERTEX}" for n in names],
                             "engine_delta_per_bp": eq["delta_per_unit"].to_numpy(),
+                        }))
+                    vg = frtb_eq_vegas(inst, market, EQ_VEGA_VERTEX_LABELS, EQ_VEGA_VERTEX_TENORS)
+                    if len(vg):  # equity vega per vertex, canonical unit: dPV per +1bp of vol
+                        frames.append(pd.DataFrame({
+                            "position_id": row["position_id"],
+                            "sens_rf_key": [f"EQ|{bucket}|{inst.equity_id}|{v}" for v in vg["vertex"]],
+                            "engine_delta_per_bp": vg["vega_per_bp"].to_numpy(),
                         }))
             yield pd.concat(frames) if frames else pd.DataFrame(
                 columns=["position_id", "sens_rf_key", "engine_delta_per_bp"])
@@ -193,11 +216,30 @@ def vertex_fn(market: MarketState):
 
 
 # --------------------------------------------------------------------------- grids & ladders
+def scaling_vol_fn(market: MarketState):
+    """Implied vol at expiry of every option position: FRTB reports vega x implied vol (MAR21.25),
+    so step 06 needs it to convert the FRTB vega back to dPV per bp of vol."""
+    def fn(batches):
+        for pdf in batches:
+            out = [{"position_id": row["position_id"], "implied_vol": inst.implied_vol(market)}
+                   for row, inst, err in _instruments(pdf) if err is None and hasattr(inst, "implied_vol")]
+            yield pd.DataFrame(out, columns=["position_id", "implied_vol"])
+
+    return fn
+
+
 def revaluation_tables_fn(market: MarketState, grid_nodes: list[float], ladder_shifts: list[float],
                           relative_grid_nodes: list[float] | None = None,
-                          relative_ladder_shifts: list[float] | None = None):
+                          relative_ladder_shifts: list[float] | None = None,
+                          vol_grid_nodes: list[float] | None = None,
+                          vol_ladder_shifts: list[float] | None = None):
     """Grids and ladders per position. Rate axes / ladders use the bp nodes; FX and equity spot
-    (relative) axes / ladders use the relative nodes (decimal moves, e.g. -0.10 = -10%)."""
+    (relative) axes / ladders use the relative nodes (decimal moves, e.g. -0.10 = -10%); implied-vol
+    axes / ladders use the vol nodes (bp of vol, e.g. +500 = +5 vol points). At most three grid axes
+    per position: extra curve axes are dropped (``limit_grid_axes``)."""
+    vol_grid_nodes = vol_grid_nodes or DEFAULT_VOL_NODES_BP
+    vol_ladder_shifts = vol_ladder_shifts or vol_grid_nodes
+
     def fn(batches):
         for pdf in batches:
             frames = []
@@ -207,10 +249,15 @@ def revaluation_tables_fn(market: MarketState, grid_nodes: list[float], ladder_s
                 pid = row["position_id"]
                 rf_ids = inst.risk_factor_ids(market)
                 sens = bumped_rf_sensitivities(inst, market, rf_ids)
-                rf_axes = [market.axis_of_rf(rf) for rf in rf_ids]  # one grid axis per curve / FX spot
-                relative = {a for rf, a in zip(rf_ids, rf_axes, strict=True) if market.is_relative_rf(rf)}
-                grid = build_parallel_grid(inst, market, rf_ids, sens["delta_per_bp"].to_numpy(),
-                                           grid_nodes, rf_axes, relative, relative_grid_nodes)
+                rf_axes = [market.axis_of_rf(rf) for rf in rf_ids]  # one grid axis per curve / spot / vol
+                deltas = sens["delta_per_bp"].to_numpy()
+                keep, _ = limit_grid_axes(rf_axes, deltas, set(market.curves))
+                g_rfs = [rf for rf, k in zip(rf_ids, keep, strict=True) if k]
+                g_axes = [a for a, k in zip(rf_axes, keep, strict=True) if k]
+                relative = {a for rf, a in zip(g_rfs, g_axes, strict=True) if market.is_relative_rf(rf)}
+                vol_axes = {a: vol_grid_nodes for rf, a in zip(g_rfs, g_axes, strict=True) if market.is_vol_rf(rf)}
+                grid = build_parallel_grid(inst, market, g_rfs, deltas[keep], grid_nodes, g_axes, relative,
+                                           relative_grid_nodes, vol_axes)
                 n_axes = grid.pnl.ndim
                 # one row per grid point: node of axis k in NODE_COLS[k], NaN for unused axes
                 mesh = np.meshgrid(*[grid.nodes_of(k) for k in range(n_axes)], indexing="ij")
@@ -223,6 +270,7 @@ def revaluation_tables_fn(market: MarketState, grid_nodes: list[float], ladder_s
                                             "value": grid.coord_weights}))
                 rf_shifts = {rf: relative_ladder_shifts for rf in rf_ids
                              if market.is_relative_rf(rf) and relative_ladder_shifts}
+                rf_shifts.update({rf: vol_ladder_shifts for rf in rf_ids if market.is_vol_rf(rf)})
                 for lad in build_ladders(inst, market, rf_ids, ladder_shifts, rf_shifts):
                     frames.append(pd.DataFrame({"position_id": pid, "table_type": "LADDER", "axis": "RF_SHIFT_BP",
                                                 "rf_id": lad.rf_id, "node_bp": lad.shifts, "node2_bp": np.nan,

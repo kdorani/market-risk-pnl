@@ -13,7 +13,14 @@ interpolation between nodes adds a chord error of about gamma * h^2 / 8 for node
 Products with several risk dimensions get one axis per dimension: one parallel-shift axis per
 curve (2-D for an FRN projected on SOFR and discounted on Treasury) and, for FX products, a
 RELATIVE_SHIFT axis for the FX spot (3-D for an FX forward: spot x base curve x quote curve).
-Relative axes use their own nodes (decimal moves, e.g. -0.10 = -10%).
+Relative axes use their own nodes (decimal moves, e.g. -0.10 = -10%). An equity option gets a
+parallel-shift axis on its implied-vol term structure (nodes in bp of vol, e.g. +500 = +5 vol
+points), next to its stock axis and its discount curve: 3-D, stock x vol x curve.
+
+The grid has at most MAX_GRID_AXES axes. When an instrument has more risk dimensions (an option on
+a CAD stock: stock, USDCAD, vol and the CAD curve), ``limit_grid_axes`` keeps the spot and vol
+axes and drops the curve axes with the smallest delta; the grid then ignores the dropped risk
+factors (a documented approximation; the ladders and full revaluation still see them).
 """
 
 from __future__ import annotations
@@ -109,6 +116,7 @@ def build_parallel_grid(
     rf_axes: list[str] | None = None,
     relative_axes: set[str] | None = None,
     relative_nodes: list[float] | None = None,
+    axis_nodes: dict[str, list[float]] | None = None,
 ) -> RevaluationGrid:
     """Grid of full revaluations under parallel shifts.
 
@@ -117,13 +125,15 @@ def build_parallel_grid(
     its own parallel-shift axis and DV01 weights are computed within each curve. That avoids a
     meaningless coordinate when deltas on two curves offset each other.
     Axes listed in ``relative_axes`` (FX spot) are RELATIVE_SHIFT axes with ``relative_nodes``.
+    ``axis_nodes`` gives other axes their own nodes (implied-vol axes: bp of vol).
     """
     nodes = np.asarray(sorted(nodes_bp), dtype=float)
     rf_deltas = np.asarray(rf_deltas, dtype=float)
     names = list(dict.fromkeys(rf_axes)) if rf_axes else []
     relative_axes = relative_axes or set()
+    axis_nodes = axis_nodes or {}
     base = instrument.present_value(market)
-    if len(names) <= 1 and not (set(names) & relative_axes):
+    if len(names) <= 1 and not (set(names) & (relative_axes | set(axis_nodes))):
         shocks = ScenarioShocks(rf_ids, np.repeat(nodes[:, None], len(rf_ids), axis=1))
         return RevaluationGrid(
             position_id=instrument.position_id, axis=GRID_AXIS_PREFIX, nodes=nodes,
@@ -140,7 +150,8 @@ def build_parallel_grid(
 
     axis_names = [full_name(n) for n in names]
     rf_axis = [full_name(a) for a in rf_axes]
-    per_axis = [np.asarray(sorted(relative_nodes), float) if n in relative_axes else nodes for n in names]
+    per_axis = [np.asarray(sorted(relative_nodes), float) if n in relative_axes
+                else np.asarray(sorted(axis_nodes[n]), float) if n in axis_nodes else nodes for n in names]
     weights = np.zeros(len(rf_ids))
     for name in axis_names:
         mask = np.array([a == name for a in rf_axis])
@@ -158,6 +169,25 @@ def build_parallel_grid(
         coord_rf_ids=list(rf_ids), coord_weights=weights, coord_axis=rf_axis,
         axis_nodes=None if same_nodes else per_axis,
     )
+
+def limit_grid_axes(
+    rf_axes: list[str], rf_deltas: np.ndarray, droppable: set[str], max_axes: int = MAX_GRID_AXES,
+) -> tuple[np.ndarray, list[str]]:
+    """Choose at most ``max_axes`` grid axes. Axes not in ``droppable`` (spots, vols) are always
+    kept; droppable axes (rate curves) are kept in order of their absolute total delta until the
+    budget is used. Returns (mask of the risk factors to keep, names of the dropped axes)."""
+    names = list(dict.fromkeys(rf_axes))
+    if len(names) <= max_axes:
+        return np.ones(len(rf_axes), dtype=bool), []
+    deltas = np.asarray(rf_deltas, float)
+    keep = [n for n in names if n not in droppable]
+    if len(keep) > max_axes:
+        raise ValueError(f"{len(keep)} non-curve grid axes requested (max {max_axes}): {keep}")
+    size = {n: abs(deltas[[a == n for a in rf_axes]].sum()) for n in names if n in droppable}
+    keep += sorted(size, key=size.get, reverse=True)[: max_axes - len(keep)]
+    mask = np.array([a in keep for a in rf_axes])
+    return mask, [n for n in names if n not in keep]
+
 
 ###############################################################################
 """Method 4: ladder-based (one revaluation ladder per risk factor, results added up).

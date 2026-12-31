@@ -13,7 +13,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from ..conventions import HolidayCalendar
-from ..curves import MarketState, ScenarioShocks, ZeroCurve, linear_interp_weights
+from ..curves import MarketState, ScenarioShocks, VolCurve, ZeroCurve, linear_interp_weights
 from ..frtb import SHOCK_UNIT_FACTORS
 
 
@@ -61,7 +61,26 @@ def build_market_state(staged: dict[str, DataFrame], business_date) -> tuple[Mar
     if "equity_prices" in staged:  # optional, like fx_spot_rates
         eq = staged["equity_prices"].toPandas()
         equity_spots = dict(zip(eq["equity_id"], eq["price"].astype(float), strict=True))
-    market = MarketState(business_date, curves, calendars, node_rf, fixings, fx_spots, relative_rfs, equity_spots)
+    vol_curves, vol_node_rf = {}, {}
+    if "equity_vol_surfaces" in staged:  # optional: only needed for equity options
+        vs = staged["equity_vol_surfaces"].toPandas()
+        for eq_id, g in vs.groupby("equity_id"):
+            g = g.sort_values("tenor_years")
+            vc = VolCurve(surface_id=g["vol_surface_id"].iloc[0], equity_id=eq_id,
+                          tenor_labels=tuple(g["tenor_label"]), tenors=g["tenor_years"].to_numpy(float),
+                          vols=g["implied_vol"].to_numpy(float))
+            vrf = rf[(rf["curve_id"] == vc.surface_id) & (rf["rf_type"] == "EQ_VOL")].sort_values("tenor_years")
+            if vrf.empty:
+                raise ValueError(f"No scenario risk factors defined for vol surface {vc.surface_id}")
+            w = linear_interp_weights(vrf["tenor_years"].to_numpy(float), vc.tenors).T  # n_nodes x n_rf
+            vol_curves[eq_id], vol_node_rf[eq_id] = vc, (vrf["rf_id"].tolist(), w)
+            for i, label in enumerate(vc.tenor_labels):
+                for j in np.nonzero(w[i])[0]:
+                    rows.append({"curve_id": vc.surface_id, "node_label": label, "node_tenor_years": vc.tenors[i],
+                                 "zero_rate": np.nan, "implied_vol": vc.vols[i],
+                                 "rf_id": vrf["rf_id"].iloc[j], "weight": w[i, j]})
+    market = MarketState(business_date, curves, calendars, node_rf, fixings, fx_spots, relative_rfs, equity_spots,
+                         vol_curves, vol_node_rf)
     return market, pd.DataFrame(rows)
 
 

@@ -115,10 +115,45 @@ foreign stock adds FX risk, FX gamma and an equity × FX cross-gamma. No feed ca
 so Taylor and the ladders miss it: a −10% price move with USDCAD +5% has a cross term of +19,908 on
 POS-0014. Dividends, repo / stock-borrow cost and corporate actions are ignored.
 
+**European equity option (Black-Scholes).** Q = signed number of contracts × multiplier (100), K = strike,
+T = (expiry − today) / 365, DF = e^(−r(T) T) on the price currency's OIS curve, σ = σ(T) the ATM implied
+vol at expiry (vol term structure from `equity_vol_surfaces`, linear in T between pillars, flat outside),
+no dividends so F = S / DF:
+
+```
+d1 = (ln(F / K) + σ² T / 2) / (σ √T),   d2 = d1 − σ √T
+call = S N(d1) − K DF N(d2),   put = K DF N(−d2) − S N(−d1)        (per share)
+V    = Q × price  (converted at the shocked FX spot for the CAD stock, as for the cash equity)
+V_s  = Q × BS( S (1 + a_s), K, T, max(σ + v_s × 1e-4, 1e-4), e^(−(r + r_s × 1e-4) T) )
+```
+
+`a_s` is the stock's relative shock, `v_s` the implied-vol shock at T in bp of vol (the vol pillars'
+shocks interpolated to T with the same weights as σ), `r_s` the rate shock at T in bp. Greeks of the whole
+position (price currency):
+
+| greek | formula | POS-0015 (long 400 calls) |
+|---|---|---|
+| delta (per unit relative move) | Q N(d1) S (call), Q (N(d1) − 1) S (put) | 3.74M (37,429 per 1%) |
+| gamma (per unit²) | Q S φ(d1) / (σ √T) | 12.54M (1,254 per (1%)²) |
+| vega (per vol point) | Q S φ(d1) √T / 100 | 21,855 |
+| volga (per vol point²) | vega × d1 d2 / σ / 100 | −4.6 |
+| vanna (per unit relative × vol point) | −Q S φ(d1) d2 / σ / 100 | 18,776 |
+| rho (per bp) | Q K T DF N(d2) × 1e-4 (call) | 177 |
+
+**Vanna** is a cross-gamma between two risk factors (stock and vol), so neither feed carries it and a
+diagonal Taylor expansion and the ladders miss it; the stock × vol grid captures it. Because stocks and
+their vols move in opposite directions (the leverage effect), the vanna term is usually negative on a
+long call's loss days. Simplifications: European exercise, ATM vol for every strike (no smile, no
+sticky-strike / sticky-delta modelling), no dividends or borrow cost, and an instantaneous shock (no theta
+over the 1-day horizon). Shocked vols are floored at 1e-4 (0.01 vol point).
+
 Shocks are applied per curve: each curve's pillars have their own scenario risk factors
 (`IR.USD.TSY.ZERO.*`, `IR.USD.SOFR.ZERO.*`, `IR.EUR.ESTR.ZERO.*`, `IR.CAD.CORRA.ZERO.*`), so a scenario
 moves `P` and `D` independently. FX spots (`FX.EURUSD.SPOT`, `FX.USDCAD.SPOT`) and share prices (`EQ.<equity_id>.SPOT`) are **relative** risk factors: the source quotes the move
-in percent (`RELATIVE/PCT`), and step 05 converts it to a decimal return (× 0.01).
+in percent (`RELATIVE/PCT`), and step 05 converts it to a decimal return (× 0.01). Implied vols
+(`EQ.<equity_id>.VOL.<tenor>`, 1M…2Y) are **absolute** risk factors on a vol curve (`curve_id` =
+`<equity_id>_VOL`): the source quotes vol points (`ABSOLUTE/PCT`), and step 05 converts them to bp of
+vol (× 100), the same factor that turns a rate in percent into bp.
 
 ## 2. Sensitivities and their conventions
 
@@ -128,19 +163,25 @@ in percent (`RELATIVE/PCT`), and step 05 converts it to a decimal return (× 0.0
 | Engine gamma | `V(+1bp) − 2V + V(−1bp)` per bp²; FX / equity spot: `(V(+1%) − 2V + V(−1%)) / 0.01²` | curve pillars, FX and equity spots |
 | FRTB GIRR delta (MAR21.19) | `(V(r_k + 0.0001) − V(r_k)) / 0.0001` | FRTB vertices 0.25Y…30Y of **one curve at a time** (triangular bump on the vertex grid); a two-curve FRN gets one set per curve |
 | FRTB FX delta (MAR21.24) | `(V(1.01 · S) − V(S)) / 0.01` | one per currency pair (`risk_class` FX, `bucket` = the non-USD currency: EUR for EURUSD, CAD for USDCAD; `vertex` SPOT). Measured on the pair as quoted |
-| FRTB equity delta (MAR21.25) | `(V(1.01 · S) − V(S)) / 0.01` | one per issuer (`risk_class` EQ, `bucket` = MAR21.72 bucket 1–13, `risk_factor` = equity_id, `vertex` SPOT); repo risk factors not produced |
+| FRTB equity delta (MAR21.21) | `(V(1.01 · S) − V(S)) / 0.01` | one per issuer (`risk_class` EQ, `bucket` = MAR21.72 bucket 1–13, `risk_factor` = equity_id, `vertex` SPOT); repo risk factors not produced |
 | FO DV01 | `−(V(+1bp) − V(−1bp)) / 2` (positive = loss) | FO buckets (FO names, mapped via Reference) |
 | FO gamma | diagonal key-rate gamma per bp² | FO buckets |
+| FRTB equity vega (MAR21.25) | `vega × σ`, vega = `(V(σ_k + 1bp) − V(σ_k)) / 1bp` per vertex k (triangular basis on the vertex grid), σ = the option's implied vol | option-maturity vertices 0.5Y, 1Y, 3Y, 5Y, 10Y (MAR21.12); `risk_class` EQ, `risk_type` VEGA, same bucket and risk_factor as the delta |
 | FO FX / equity delta and gamma | per 1% spot move / per (1%)² | FO names `EURUSD.SPOT`, `USDCAD.SPOT`, `<equity_id>.SPOT` |
+| FO vega / volga | per vol point / per (vol point)² | FO names `<equity_id>.VOL.<tenor>` |
 
 Canonicalisation (`frtb.SENSITIVITY_CONVENTIONS`): FRTB GIRR × 1e-4, FO DV01 × −1, FO gamma × 1,
-FRTB FX and equity delta × 1, FO FX and equity delta × 100, FO FX and equity gamma × 1e4. The canonical unit always follows the risk
-factor's canonical shock unit, so `PnL ≈ δ · x` holds for rates (per bp × bp) and spots (per unit ×
-decimal return) alike. An unknown `(source, type, unit)` combination fails data-quality checks
+FRTB FX and equity delta × 1, FO FX and equity delta × 100, FO FX and equity gamma × 1e4, FO vega × 0.01,
+FO volga × 1e-4, and FRTB vega × 1e-4 **÷ σ**. FRTB vega is the only conversion that needs market data: the
+engine divides by the option's implied vol at expiry (`scaling_vol_fn` → `VOL_SCALED_SENSITIVITIES`); without
+it the canonical value is null and the reconciliation reports the row as missing. The canonical unit always
+follows the risk factor's canonical shock unit, so `PnL ≈ δ · x` holds for rates (per bp × bp), vols (per bp
+of vol × bp of vol) and spots (per unit × decimal return) alike. An unknown `(source, type, unit)` combination fails data-quality checks
 rather than being guessed.
 
 **Reconciliation (step 06).** The FRTB feed is compared with engine vertex deltas (same basis, same forward
-bump; FRTB FX and equity deltas with an engine forward 1% bump). FO is compared with engine pillar deltas and
+bump; FRTB FX and equity deltas with an engine forward 1% bump; FRTB vegas, divided by σ, with an engine forward
+1bp-of-vol bump per vega vertex). FO is compared with engine pillar deltas and
 gammas. Tolerance = max(USD 0.50 per canonical unit, 1% of the engine value). Small differences come from rounding and from forward vs central
 differences (about γ/2 per bp).
 
@@ -152,6 +193,10 @@ differences (about γ/2 per bp).
   * FRTB vertex `v` on curve `c` maps to the scenario risk factors of curve `c` with weights `W(scenario tenors, v)`. For example, a 15Y vertex would get 0.5 × 10Y + 0.5 × 20Y; 5Y maps one-to-one.
   * FRTB FX delta on pair `p` maps one-to-one to `FX.p.SPOT` (rule `FX_SPOT_PAIR`).
   * FRTB equity delta on issuer `e` maps one-to-one to `EQ.e.SPOT` (rule `EQ_SPOT_ISSUER`).
+  * FRTB equity vega on issuer `e` and vertex k maps to the pillars of `e`'s vol curve with linear weights
+    in time (rules `EQ_VOL_EXACT_TENOR` / `EQ_VOL_TENOR_INTERPOLATION`): 0.5Y → 6M, 1Y → 1Y, 3Y/5Y/10Y → 2Y
+    (flat). An option shorter than 0.5Y has all its vega on the 0.5Y vertex, so Taylor shocks it with the 6M
+    vol although it moves with the 1M vol (POS-0018).
   * FO names map through the governed `rf_name_mapping` table. An unmapped name stops the run.
 
 ## 4. The four PnL methods
@@ -168,7 +213,13 @@ x̂_{s,b} = Σ_i w_{b,i} x_{s,i}      (scenario shocks mapped to FO bucket b)
 ```
 It runs as a Spark join and aggregation. Known error sources:
 
-* **Third and higher order terms:** small for bonds, large for options.
+* **Third and higher order terms:** small for bonds, large for options: a short 1-month call (POS-0018)
+  has a gamma that changes fast with the stock, so on the −30% crash Taylor shows a 437k loss where the real
+  PnL is a 106k gain (a short call can at most earn its premium); its VaR is +10.8% in Taylor.
+* **Forward-bump deltas:** FRTB equity delta is `δ + γ × 0.01 / 2` (+1.7% for POS-0015), so Taylor's delta
+  term is biased by the gamma on every scenario.
+* **Vanna (stock × vol cross-gamma):** ignored. On HYP_020 (stock −20%, vol +15 points) it is −123k for
+  POS-0015.
 * **Cross-gammas `γ_{ij}`:** ignored with a diagonal gamma. A cash flow between two pillars has
   `∂²V/∂z_i∂z_j ≠ 0`. On a +200bp parallel shift of the 2036 bond this costs about USD 9k.
 * **Basis mismatch:** FRTB has no 7Y vertex, so a scenario whose 7Y shock is not linear
@@ -213,6 +264,19 @@ Equities use the same relative axes: a US stock has a 1-D grid on its price, the
 grid, price × USDCAD (17 × 17), interpolated bilinearly. Bilinear interpolation reproduces the
 equity × FX cross term exactly; what remains is the chord error of the curved USDCAD axis.
 
+**Implied-vol axis (equity options).** An option's vol pillars share one parallel-shift axis on the vol
+curve, `PARALLEL_SHIFT_BP:<equity_id>_VOL`, with its own nodes (`grid.vol_nodes_bp`, −1500…+1500bp of vol =
+±15 vol points); the coordinate is the vega-weighted average vol shock. For one option the vega of each
+pillar is proportional to its interpolation weight at T, so the coordinate is exactly the vol shift at
+expiry (the same holds for its discount-curve axis): the grid loses nothing by compressing the vol curve,
+and its only error is interpolation. A US option therefore has a 3-D grid, stock × vol × discount curve
+(17 × 17 × 23 = 6,647 revaluations), which contains vanna.
+
+**Axis budget.** At most three axes (`MAX_GRID_AXES`). `limit_grid_axes` keeps every spot and vol axis and
+fills the remaining places with the curve axes of largest absolute delta; dropped axes are ignored by the
+grid. Only the option on the CAD stock is affected: stock × USDCAD × vol, without the CAD curve (rho about
+86 USD per bp).
+
 * **First order is preserved:** `(Σδ) · u_s = Σ δ_i x_{s,i}`.
 * **Parallel convexity is exact:** it comes from the revaluations.
 * **Curve shape is compressed into one number.** That is visible on twist scenarios.
@@ -233,7 +297,9 @@ two-curve FRN shows this most clearly, because its main convexity is the SOFR ×
 term, which no single-factor ladder sees. FX spot ladders use relative shifts
 (`ladder.relative_shifts`); for an FX forward the spot ladder is an exact straight line, so even a
 +25% move beyond the last node is extrapolated exactly. For the USDCAD forward (convex in the spot)
-the 1% node spacing leaves a chord error of up to γ h² / 8 ≈ 196 USD between nodes.
+the 1% node spacing leaves a chord error of up to γ h² / 8 ≈ 196 USD between nodes. Implied-vol ladders use
+the vol shifts (`ladder.vol_shifts_bp`); they capture vega and volga but not vanna, so a ladder understates a
+long call's loss on days when the stock falls and the vol rises (−2.2% VaR for POS-0015).
 
 ## 5. Risk measures
 

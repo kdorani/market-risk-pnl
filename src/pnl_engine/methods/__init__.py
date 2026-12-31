@@ -9,6 +9,7 @@ from .grid_ladder import (
     interp2_with_flag,
     interp_with_flag,
     interpn_with_flag,
+    limit_grid_axes,
 )
 
 #from .interpolation import interp_with_flag
@@ -16,6 +17,7 @@ from .grid_ladder import (
 from .sensitivity_calculation import (
     bumped_rf_sensitivities,
     frtb_eq_deltas,
+    frtb_eq_vegas,
     frtb_fx_deltas,
     frtb_vertex_deltas,
 )
@@ -40,4 +42,6 @@ __all__ = [
     "frtb_vertex_deltas",
     "frtb_fx_deltas",
     "frtb_eq_deltas",
+    "frtb_eq_vegas",
+    "limit_grid_axes",
 ]
